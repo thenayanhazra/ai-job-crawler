@@ -105,20 +105,31 @@ def create_app(db_path: str | Path, profile_hash: str | None = None) -> FastAPI:
             "total": total,
         }
 
+    def _parse_job_id_or_404(job_id: str) -> int:
+        try:
+            parsed = int(job_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=f"Job {job_id} not found.") from exc
+        if parsed <= 0:
+            raise HTTPException(status_code=404, detail=f"Job {job_id} not found.")
+        return parsed
+
     @app.get("/api/jobs/{job_id}")
-    def get_job(job_id: int) -> dict[str, Any]:
+    def get_job(job_id: str) -> dict[str, Any]:
+        numeric_id = _parse_job_id_or_404(job_id)
         with _open_repo() as repo:
-            item = repo.get_job_with_fitment(job_id, profile_hash=profile_hash)
+            item = repo.get_job_with_fitment(numeric_id, profile_hash=profile_hash)
         if item is None:
             raise HTTPException(status_code=404, detail=f"Job {job_id} not found.")
         return item.model_dump(mode="json")
 
     @app.patch("/api/jobs/{job_id}/status")
-    def patch_job_status(job_id: int, payload: StatusPatchRequest) -> dict[str, Any]:
+    def patch_job_status(job_id: str, payload: StatusPatchRequest) -> dict[str, Any]:
+        numeric_id = _parse_job_id_or_404(job_id)
         with _open_repo() as repo:
             try:
                 updated = repo.update_job_status(
-                    job_id,
+                    numeric_id,
                     payload.status,
                     notes=payload.notes,
                     profile_hash=profile_hash,

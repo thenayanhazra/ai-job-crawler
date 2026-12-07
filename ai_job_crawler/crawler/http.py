@@ -255,9 +255,7 @@ class PoliteHttpClient:
         netloc = (parts.netloc or "").lower()
         hostname = (parts.hostname or "").lower()
         if hostname in {"127.0.0.1", "localhost", "::1"}:
-            segments = [s for s in parts.path.split("/") if s]
-            prefix = f"/{segments[0].lower()}" if segments else "/"
-            return f"{netloc}{prefix}"
+            return f"{netloc}{(parts.path or '/').lower()}"
         return netloc
 
     def trip_host_circuit(self, url: str, reason: str) -> None:

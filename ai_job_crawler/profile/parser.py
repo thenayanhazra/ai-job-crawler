@@ -43,9 +43,7 @@ SUPPORTED_RESUME_EXTENSIONS: frozenset[str] = frozenset(
     {".pdf", ".docx", ".md", ".markdown", ".txt"}
 )
 SUPPORTED_STRUCTURED_EXTENSIONS: frozenset[str] = frozenset({".yaml", ".yml", ".json"})
-SUPPORTED_EXTENSIONS: frozenset[str] = (
-    SUPPORTED_RESUME_EXTENSIONS | SUPPORTED_STRUCTURED_EXTENSIONS
-)
+SUPPORTED_EXTENSIONS: frozenset[str] = SUPPORTED_RESUME_EXTENSIONS | SUPPORTED_STRUCTURED_EXTENSIONS
 
 _MD_LINK_RE = re.compile(r"\[([^\]]+)\]\((?:https?://|mailto:|/)[^)]+\)")
 _MD_BOLD_RE = re.compile(r"\*\*([^\n*]+?)\*\*")

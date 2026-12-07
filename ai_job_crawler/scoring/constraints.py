@@ -175,10 +175,12 @@ def score_constraints_and_penalties(
         if _contains_phrase(full_text, dealbreaker):
             disqualifications.append(f"Hard dealbreaker triggered: '{dealbreaker.strip()}'.")
 
-    # Excluded titles -> soft penalty (-15)
+    # Excluded titles -> hard disqualification
     for exc_title in profile.excluded_titles:
         if _contains_phrase(job.title, exc_title):
-            penalties.append((15.0, f"Excluded title matched: '{exc_title.strip()}' (-15.0)"))
+            disqualifications.append(
+                f"Role title '{job.title}' matches excluded title '{exc_title.strip()}'."
+            )
             break
 
     # Soft exclusions -> -15 each (total soft penalty capped at -30 in engine)

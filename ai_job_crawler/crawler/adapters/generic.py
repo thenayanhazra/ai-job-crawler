@@ -39,7 +39,14 @@ _ATS_URL_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 _JOB_LINK_HINT_RE = re.compile(
-    r"/(?:jobs?|careers?|positions?|roles?|openings?|vacancies)/[^/?#]+",
+    r"(?:/(?:jobs?|careers?|positions?|roles?|openings?|vacancies)/[^/?#]+"
+    r"|/[^/?#]*(?:job|role|position|opening|vacancy|career)[^/?#]*\.(?:html?|php|aspx?)?)$",
+    re.IGNORECASE,
+)
+
+_LISTING_TITLE_RE = re.compile(
+    r"\b(?:open\s+positions|open\s+roles|current\s+openings|job\s+openings|"
+    r"careers\s+at|join\s+(?:us|our\s+team)|we(?:'re|\s+are)\s+hiring)\b",
     re.IGNORECASE,
 )
 
@@ -205,10 +212,10 @@ def extract_jobs_from_html(
     body_html = str(main_el) if main_el else ""
     body_plain = main_el.get_text(" ", strip=True) if main_el else ""
 
-    if title_text and len(body_plain) >= 60:
-        # Avoid treating pure directory/index pages as single jobs when they have many job links
+    if title_text and len(body_plain) >= 10:
         job_links = _discover_same_origin_job_links(soup, page_url)
-        if len(job_links) <= 1:
+        is_listing_page = bool(_LISTING_TITLE_RE.search(title_text)) or len(job_links) >= 2
+        if not is_listing_page and not job_links:
             og_site = soup.find("meta", attrs={"property": "og:site_name"})
             company = (
                 str(og_site.get("content", "")).strip() if og_site else ""

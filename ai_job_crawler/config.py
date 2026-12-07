@@ -366,7 +366,10 @@ def load_config(path: str | Path) -> AppConfig:
     """Load and validate an ``AppConfig`` from a YAML file using ``yaml.safe_load``."""
     cfg_path = Path(path)
     raw_text = cfg_path.read_text(encoding="utf-8")
-    data = yaml.safe_load(raw_text)
+    try:
+        data = yaml.safe_load(raw_text)
+    except yaml.YAMLError as exc:
+        raise ValueError(f"Failed to parse YAML in '{cfg_path}': {exc}") from exc
     if data is None:
         return AppConfig()
     if not isinstance(data, dict):

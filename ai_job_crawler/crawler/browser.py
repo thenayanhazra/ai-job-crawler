@@ -7,6 +7,8 @@ per-host circuit breaker.
 
 from __future__ import annotations
 
+import asyncio
+import gc
 from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any
@@ -43,6 +45,7 @@ class PlaywrightBrowserClient:
         self._http_client = http_client
         self._playwright: Any = None
         self._browser: Any = None
+        self._lock = asyncio.Lock()
 
     async def __aenter__(self) -> PlaywrightBrowserClient:
         return self
@@ -53,36 +56,48 @@ class PlaywrightBrowserClient:
     async def _ensure_browser(self) -> Any:
         if self._browser is not None:
             return self._browser
-        try:
-            from playwright.async_api import async_playwright
-        except ImportError as exc:
-            raise CrawlerError(
-                "Playwright is not installed. Install with `pip install 'ai-job-crawler[browser]'`."
-            ) from exc
+        async with self._lock:
+            if self._browser is not None:
+                return self._browser
+            try:
+                from playwright.async_api import async_playwright
+            except ImportError as exc:
+                raise CrawlerError(
+                    "Playwright is not installed. "
+                    "Install with `pip install 'ai-job-crawler[browser]'`."
+                ) from exc
 
-        self._playwright = await async_playwright().start()
-        launch_args = ["--no-sandbox", "--disable-dev-shm-usage"]
-        try:
-            self._browser = await self._playwright.chromium.launch(
-                headless=True,
-                channel="chrome",
-                args=launch_args,
-            )
-        except Exception:
-            self._browser = await self._playwright.chromium.launch(
-                headless=True,
-                args=launch_args,
-            )
-        return self._browser
+            self._playwright = await async_playwright().start()
+            launch_args = ["--no-sandbox", "--disable-dev-shm-usage"]
+            try:
+                self._browser = await self._playwright.chromium.launch(
+                    headless=True,
+                    channel="chrome",
+                    args=launch_args,
+                )
+            except Exception:
+                self._browser = await self._playwright.chromium.launch(
+                    headless=True,
+                    args=launch_args,
+                )
+            return self._browser
 
     async def aclose(self) -> None:
         """Close browser and Playwright runtime if started."""
+        closed_any = False
         if self._browser is not None:
             await self._browser.close()
             self._browser = None
+            closed_any = True
         if self._playwright is not None:
             await self._playwright.stop()
             self._playwright = None
+            closed_any = True
+        if closed_any:
+            # Allow subprocess pipe transports to finalise while the loop is still open.
+            await asyncio.sleep(0.15)
+            gc.collect()
+            await asyncio.sleep(0.05)
 
     async def render_page(self, url: str) -> BrowserRenderResult:
         """Render ``url`` in headless Chromium with SSRF, robots.txt, and anti-bot checks."""

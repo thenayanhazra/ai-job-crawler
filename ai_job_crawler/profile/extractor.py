@@ -633,15 +633,18 @@ def extract_years_experience(
 
     # Method A: Explicit mentions in summary, header, and experience
     explicit_candidates: list[float] = []
-    explicit_text = "\n".join(
-        part
-        for part in (
-            sections.get("summary", ""),
-            sections.get("header", ""),
-            sections.get("experience", ""),
+    explicit_text = (
+        "\n".join(
+            part
+            for part in (
+                sections.get("summary", ""),
+                sections.get("header", ""),
+                sections.get("experience", ""),
+            )
+            if part
         )
-        if part
-    ) or text
+        or text
+    )
 
     for pattern in _EXPLICIT_YEARS_PATTERNS:
         for match in pattern.finditer(explicit_text):
@@ -741,13 +744,10 @@ def _extract_titles(sections: dict[str, str], headline: str) -> list[str]:
                 or _NUMERIC_MY_RANGE_RE.search(line)
                 or _YEAR_ONLY_RANGE_RE.search(line)
             )
-            next_has_date = (
-                idx + 1 < len(exp_lines)
-                and bool(
-                    _MONTH_YEAR_RANGE_RE.search(exp_lines[idx + 1])
-                    or _NUMERIC_MY_RANGE_RE.search(exp_lines[idx + 1])
-                    or _YEAR_ONLY_RANGE_RE.search(exp_lines[idx + 1])
-                )
+            next_has_date = idx + 1 < len(exp_lines) and bool(
+                _MONTH_YEAR_RANGE_RE.search(exp_lines[idx + 1])
+                or _NUMERIC_MY_RANGE_RE.search(exp_lines[idx + 1])
+                or _YEAR_ONLY_RANGE_RE.search(exp_lines[idx + 1])
             )
             is_heading = line.startswith("#") or "|" in line
             if not (has_date or next_has_date or is_heading):
@@ -1017,9 +1017,7 @@ def extract_profile_from_text(
     name, headline, summary = _extract_identity(normalised, sections)
     skills = _extract_skills_with_proficiency(normalised, sections, tax)
     certifications = _extract_certifications(normalised, sections, tax)
-    years_experience = extract_years_experience(
-        normalised, sections, reference_date=reference_date
-    )
+    years_experience = extract_years_experience(normalised, sections, reference_date=reference_date)
     target_titles = _extract_titles(sections, headline)
     if not headline and target_titles:
         headline = target_titles[0]

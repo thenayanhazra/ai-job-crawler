@@ -1092,6 +1092,50 @@ def run_cmd(
         except ValueError as exc:
             _fail(str(exc))
         _render_crawl_summary(summary, dry_run=True)
+
+        # In dry-run mode, evaluate existing DB jobs in memory (zero DB/webhook writes).
+        if resolved_db.exists():
+            with JobRepository(resolved_db) as repo:
+                profile = _resolve_profile(profile_path, cfg, cfg_dir, repo=repo, required=False)
+                stored_jobs = repo.get_all_jobs(active_only=True)
+                if profile is not None and stored_jobs:
+                    scorer = FitmentScorer(cfg.scoring)
+                    stage1 = scorer.score_jobs(stored_jobs, profile)
+                    llm_active = cfg.llm.enabled if not use_llm else True
+                    if llm_active:
+                        reranker = LLMReRanker(cfg.llm, cfg.scoring)
+                        scored = asyncio.run(
+                            reranker.rerank_top_k(
+                                list(zip(stored_jobs, stage1, strict=True)),
+                                profile,
+                                top_k=top_k,
+                            )
+                        )
+                    else:
+                        scored = stage1
+                    preview = [
+                        JobWithFitment(job=j, fitment=r, sources=[j.source_name])
+                        for j, r in zip(stored_jobs, scored, strict=True)
+                    ]
+                    preview.sort(
+                        key=lambda x: x.fitment.final_score if x.fitment else 0.0,
+                        reverse=True,
+                    )
+                    _render_jobs_table(preview[:20], len(preview), title="Dry-Run Fitment Preview")
+                    if notify:
+                        eligible = [
+                            p
+                            for p in preview
+                            if p.fitment is not None
+                            and p.fitment.grade.meets_minimum(cfg.notifications.min_grade)
+                        ]
+                        nres = asyncio.run(
+                            send_notifications(eligible, cfg.notifications, repo=None, dry_run=True)
+                        )
+                        console.print(
+                            f"[yellow]Dry-run notifications:[/yellow] {nres.eligible_count} "
+                            "eligible role(s) (0 webhooks sent)."
+                        )
         return
 
     with JobRepository(resolved_db) as repo:

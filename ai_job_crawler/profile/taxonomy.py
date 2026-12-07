@@ -135,8 +135,7 @@ class SkillTaxonomy:
         raw = _load_taxonomy_yaml(path_key)
 
         self._categories: dict[str, str] = {
-            str(k).strip().lower(): str(v).strip()
-            for k, v in (raw.get("categories") or {}).items()
+            str(k).strip().lower(): str(v).strip() for k, v in (raw.get("categories") or {}).items()
         }
 
         # Skill maps
