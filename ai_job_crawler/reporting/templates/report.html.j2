@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AI Job Crawler — Fitment Report</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --surface: #1e293b;
+      --surface-2: #0b1220;
+      --border: #334155;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --grade-a: #22c55e;
+      --grade-b: #38bdf8;
+      --grade-c: #f59e0b;
+      --grade-d: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    header {
+      padding: 1.5rem 2rem;
+      border-bottom: 1px solid var(--border);
+      background: linear-gradient(135deg, #0f172a 0%, #172554 100%);
+    }
+    header h1 { margin: 0 0 0.35rem 0; font-size: 1.6rem; }
+    header p { margin: 0; color: var(--muted); font-size: 0.92rem; }
+    .container { max-width: 1200px; margin: 0 auto; padding: 1.5rem 2rem 3rem; }
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+      gap: 0.75rem;
+      margin-bottom: 1.25rem;
+    }
+    .stat-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 0.9rem 1rem;
+    }
+    .stat-card .label { font-size: 0.78rem; color: var(--muted); text-transform: uppercase; }
+    .stat-card .value { font-size: 1.5rem; font-weight: 700; margin-top: 0.15rem; }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.65rem;
+      margin-bottom: 1.25rem;
+      background: var(--surface);
+      padding: 0.9rem;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+    }
+    .controls input, .controls select {
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 0.5rem 0.75rem;
+      font-size: 0.9rem;
+    }
+    .controls input { flex: 1 1 220px; }
+    .job-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1.1rem 1.25rem;
+      margin-bottom: 0.9rem;
+    }
+    .job-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 1rem;
+      flex-wrap: wrap;
+    }
+    .job-title { font-size: 1.1rem; font-weight: 700; color: #f8fafc; text-decoration: none; }
+    .job-title:hover { color: var(--accent); text-decoration: underline; }
+    .job-meta { color: var(--muted); font-size: 0.88rem; margin-top: 0.25rem; }
+    .badges { display: flex; gap: 0.45rem; flex-wrap: wrap; align-items: center; }
+    .badge {
+      display: inline-block;
+      padding: 0.2rem 0.55rem;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+    }
+    .grade-A { background: rgba(34, 197, 94, 0.16); color: var(--grade-a); border-color: var(--grade-a); }
+    .grade-B { background: rgba(56, 189, 248, 0.16); color: var(--grade-b); border-color: var(--grade-b); }
+    .grade-C { background: rgba(245, 158, 11, 0.16); color: var(--grade-c); border-color: var(--grade-c); }
+    .grade-D { background: rgba(239, 68, 68, 0.16); color: var(--grade-d); border-color: var(--grade-d); }
+    .summary { margin: 0.75rem 0; font-size: 0.93rem; color: #cbd5e1; }
+    details { margin-top: 0.65rem; border-top: 1px solid var(--border); padding-top: 0.65rem; }
+    summary { cursor: pointer; color: var(--accent); font-size: 0.88rem; font-weight: 600; }
+    .dims {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 0.65rem;
+      margin: 0.75rem 0;
+    }
+    .dim {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.65rem;
+      font-size: 0.84rem;
+    }
+    .bar-bg { height: 6px; background: #1e293b; border-radius: 4px; overflow: hidden; margin: 0.35rem 0; }
+    .bar-fill { height: 100%; background: var(--accent); }
+    .chips { display: flex; flex-wrap: wrap; gap: 0.35rem; margin: 0.4rem 0; }
+    .chip { font-size: 0.76rem; padding: 0.15rem 0.5rem; border-radius: 6px; background: #0f172a; border: 1px solid var(--border); }
+    .chip-match { border-color: #22c55e; color: #86efac; }
+    .chip-miss { border-color: #ef4444; color: #fca5a5; }
+    .llm-box {
+      margin-top: 0.75rem;
+      padding: 0.75rem;
+      border-radius: 8px;
+      background: rgba(56, 189, 248, 0.08);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      font-size: 0.88rem;
+    }
+    .empty { text-align: center; color: var(--muted); padding: 2rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>AI Job Crawler — Fitment Report</h1>
+    <p>
+      Generated {{ generated_at }}
+      {% if profile %} · Candidate: <strong>{{ profile.name }}</strong> ({{ profile.headline }}){% endif %}
+      · {{ items|length }} role(s)
+    </p>
+  </header>
+
+  <main class="container">
+    <section class="stats">
+      <div class="stat-card"><div class="label">Total Roles</div><div class="value">{{ items|length }}</div></div>
+      <div class="stat-card"><div class="label">Grade A</div><div class="value" style="color:var(--grade-a)">{{ grade_counts.A }}</div></div>
+      <div class="stat-card"><div class="label">Grade B</div><div class="value" style="color:var(--grade-b)">{{ grade_counts.B }}</div></div>
+      <div class="stat-card"><div class="label">Grade C</div><div class="value" style="color:var(--grade-c)">{{ grade_counts.C }}</div></div>
+      <div class="stat-card"><div class="label">Grade D</div><div class="value" style="color:var(--grade-d)">{{ grade_counts.D }}</div></div>
+    </section>
+
+    <section class="controls" aria-label="Filter controls">
+      <input id="searchBox" type="search" placeholder="Filter by title, company, skill, or location..." />
+      <select id="gradeFilter">
+        <option value="">All Grades</option>
+        <option value="A">Grade A</option>
+        <option value="B">Grade B</option>
+        <option value="C">Grade C</option>
+        <option value="D">Grade D</option>
+      </select>
+      <select id="modeFilter">
+        <option value="">All Work Modes</option>
+        <option value="remote">Remote</option>
+        <option value="hybrid">Hybrid</option>
+        <option value="onsite">Onsite</option>
+        <option value="unknown">Unknown</option>
+      </select>
+      <select id="sourceFilter">
+        <option value="">All Sources</option>
+        {% for src in sources %}
+        <option value="{{ src }}">{{ src }}</option>
+        {% endfor %}
+      </select>
+      <select id="statusFilter">
+        <option value="">All Statuses</option>
+        <option value="new">New</option>
+        <option value="saved">Saved</option>
+        <option value="applied">Applied</option>
+        <option value="interviewing">Interviewing</option>
+        <option value="dismissed">Dismissed</option>
+      </select>
+      <select id="sortBy">
+        <option value="score_desc">Sort: Score (High → Low)</option>
+        <option value="score_asc">Sort: Score (Low → High)</option>
+        <option value="company_asc">Sort: Company (A → Z)</option>
+      </select>
+    </section>
+
+    <section id="jobList">
+      {% for item in items %}
+      {% set grade = item.fitment.grade.value if item.fitment else 'U' %}
+      {% set score = item.fitment.final_score if item.fitment else 0.0 %}
+      <article class="job-card"
+        data-grade="{{ grade }}"
+        data-score="{{ '%.2f'|format(score) }}"
+        data-mode="{{ item.job.work_mode.value }}"
+        data-sources="{{ item.sources|join(',')|lower }}"
+        data-status="{{ item.status.value }}"
+        data-company="{{ item.job.company|lower }}"
+        data-search="{{ (item.job.title ~ ' ' ~ item.job.company ~ ' ' ~ item.job.location ~ ' ' ~ (item.fitment.summary if item.fitment else ''))|lower }}">
+        <div class="job-head">
+          <div>
+            <a class="job-title" href="{{ item.job.canonical_url }}" target="_blank" rel="noopener noreferrer">{{ item.job.title }}</a>
+            <div class="job-meta">
+              <strong>{{ item.job.company }}</strong>
+              {% if item.job.location %} · {{ item.job.location }}{% endif %}
+              · {{ item.job.work_mode.value|title }}
+              {% if item.job.salary_min or item.job.salary_max %}
+                · {{ item.job.salary_currency or 'USD' }}
+                {% if item.job.salary_min %}{{ '{:,}'.format(item.job.salary_min) }}{% endif %}
+                {% if item.job.salary_max %}–{{ '{:,}'.format(item.job.salary_max) }}{% endif %}
+              {% endif %}
+            </div>
+          </div>
+          <div class="badges">
+            {% if item.fitment %}
+              <span class="badge grade-{{ grade }}">Grade {{ grade }} · {{ '%.1f'|format(score) }}</span>
+            {% else %}
+              <span class="badge">Unscored</span>
+            {% endif %}
+            <span class="badge">{{ item.status.value }}</span>
+            {% for src in item.sources %}
+              <span class="badge">{{ src }}</span>
+            {% endfor %}
+          </div>
+        </div>
+
+        {% if item.fitment %}
+        <p class="summary">{{ item.fitment.summary }}</p>
+        <details>
+          <summary>Inspect score breakdown, skills &amp; evidence</summary>
+          <div class="dims">
+            {% for dname, dim in item.fitment.dimensions.items() %}
+            <div class="dim">
+              <div><strong>{{ dname|title }}</strong>: {{ '%.1f'|format(dim.score) }}/100 (w={{ '%.0f'|format(dim.weight * 100) }}%)</div>
+              <div class="bar-bg"><div class="bar-fill" style="width: {{ dim.score }}%"></div></div>
+              {% for ev in dim.evidence %}
+                <div style="color:var(--muted)">{{ ev }}</div>
+              {% endfor %}
+            </div>
+            {% endfor %}
+          </div>
+
+          {% if item.fitment.matched_skills %}
+          <div><strong>Matched Skills:</strong></div>
+          <div class="chips">
+            {% for m in item.fitment.matched_skills %}
+              <span class="chip chip-match">{{ m.skill }} ({{ m.matched_in }})</span>
+            {% endfor %}
+          </div>
+          {% endif %}
+
+          {% if item.fitment.missing_skills %}
+          <div><strong>Skill Gaps:</strong></div>
+          <div class="chips">
+            {% for m in item.fitment.missing_skills %}
+              <span class="chip chip-miss">{{ m }}</span>
+            {% endfor %}
+          </div>
+          {% endif %}
+
+          {% if item.fitment.llm_analysis %}
+          <div class="llm-box">
+            <strong>Stage 2 LLM Review ({{ item.fitment.llm_analysis.provider }} / {{ item.fitment.llm_analysis.model }}) — {{ '%.1f'|format(item.fitment.llm_analysis.llm_score) }}/100:</strong>
+            <p>{{ item.fitment.llm_analysis.rationale }}</p>
+            {% if item.fitment.llm_analysis.talking_points %}
+              <div><strong>Talking Points:</strong> {{ item.fitment.llm_analysis.talking_points|join(' • ') }}</div>
+            {% endif %}
+            {% if item.fitment.llm_analysis.resume_tailoring_tips %}
+              <div><strong>Tailoring Tips:</strong> {{ item.fitment.llm_analysis.resume_tailoring_tips|join(' • ') }}</div>
+            {% endif %}
+            {% if item.fitment.llm_analysis.red_flags %}
+              <div><strong>Red Flags:</strong> {{ item.fitment.llm_analysis.red_flags|join(' • ') }}</div>
+            {% endif %}
+          </div>
+          {% endif %}
+        </details>
+        {% endif %}
+      </article>
+      {% endfor %}
+      <p id="emptyState" class="empty" style="display:none">No roles match the active filters.</p>
+    </section>
+  </main>
+
+  <script>
+    (function () {
+      const searchBox = document.getElementById("searchBox");
+      const gradeFilter = document.getElementById("gradeFilter");
+      const modeFilter = document.getElementById("modeFilter");
+      const sourceFilter = document.getElementById("sourceFilter");
+      const statusFilter = document.getElementById("statusFilter");
+      const sortBy = document.getElementById("sortBy");
+      const list = document.getElementById("jobList");
+      const emptyState = document.getElementById("emptyState");
+
+      function applyFilters() {
+        const q = (searchBox.value || "").trim().toLowerCase();
+        const grade = gradeFilter.value;
+        const mode = modeFilter.value;
+        const source = sourceFilter.value.toLowerCase();
+        const status = statusFilter.value;
+        const cards = Array.from(list.querySelectorAll(".job-card"));
+
+        cards.sort((a, b) => {
+          if (sortBy.value === "score_asc") {
+            return parseFloat(a.dataset.score) - parseFloat(b.dataset.score);
+          }
+          if (sortBy.value === "company_asc") {
+            return a.dataset.company.localeCompare(b.dataset.company);
+          }
+          return parseFloat(b.dataset.score) - parseFloat(a.dataset.score);
+        });
+
+        let visible = 0;
+        for (const card of cards) {
+          list.appendChild(card);
+          const okQ = !q || card.dataset.search.includes(q);
+          const okG = !grade || card.dataset.grade === grade;
+          const okM = !mode || card.dataset.mode === mode;
+          const okSrc = !source || card.dataset.sources.split(",").includes(source);
+          const okSt = !status || card.dataset.status === status;
+          const show = okQ && okG && okM && okSrc && okSt;
+          card.style.display = show ? "" : "none";
+          if (show) visible += 1;
+        }
+        emptyState.style.display = visible === 0 ? "" : "none";
+      }
+
+      [searchBox, gradeFilter, modeFilter, sourceFilter, statusFilter, sortBy].forEach((el) => {
+        el.addEventListener("input", applyFilters);
+        el.addEventListener("change", applyFilters);
+      });
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,30 @@
+# AI Job Crawler — Fitment Digest
+
+- **Generated:** {{ generated_at }}
+{% if profile %}- **Candidate:** {{ profile.name }}{% if profile.headline %} — {{ profile.headline }}{% endif %}
+{% endif %}- **Roles Included:** {{ items|length }} (Grade A: {{ grade_counts.A }}, Grade B: {{ grade_counts.B }}, Grade C: {{ grade_counts.C }}, Grade D: {{ grade_counts.D }})
+
+## Summary Table
+
+| # | Grade | Score | Role | Company | Mode | Location | Status |
+|---|:---:|---:|---|---|---|---|---|
+{% for item in items -%}
+| {{ item.job.id or loop.index }} | {{ item.fitment.grade.value if item.fitment else '—' }} | {{ '%.1f'|format(item.fitment.final_score) if item.fitment else '—' }} | [{{ item.job.title }}]({{ item.job.canonical_url }}) | {{ item.job.company }} | {{ item.job.work_mode.value }} | {{ item.job.location or '—' }} | {{ item.status.value }} |
+{% endfor %}
+
+## Detailed Breakdown
+{% for item in items %}
+### {{ loop.index }}. {{ item.job.title }} — {{ item.job.company }}
+- **URL:** {{ item.job.canonical_url }}
+- **Sources:** {{ item.sources|join(', ') }}
+- **Work Mode / Location:** {{ item.job.work_mode.value }} / {{ item.job.location or 'Unspecified' }}
+{% if item.job.salary_min or item.job.salary_max %}- **Compensation:** {{ item.job.salary_currency or 'USD' }} {{ item.job.salary_min or '?' }}–{{ item.job.salary_max or '?' }}
+{% endif %}- **Status:** `{{ item.status.value }}`{% if item.notes %} — {{ item.notes }}{% endif %}
+{% if item.fitment %}
+- **Fitment:** **Grade {{ item.fitment.grade.value }}** ({{ '%.1f'|format(item.fitment.final_score) }}/100; deterministic {{ '%.1f'|format(item.fitment.deterministic_score) }}/100)
+- **Summary:** {{ item.fitment.summary }}
+{% if item.fitment.matched_skills %}- **Matched Skills:** {{ item.fitment.matched_skills|map(attribute='skill')|join(', ') }}
+{% endif %}{% if item.fitment.missing_skills %}- **Missing Skills:** {{ item.fitment.missing_skills|join(', ') }}
+{% endif %}{% if item.fitment.llm_analysis %}- **LLM Review ({{ item.fitment.llm_analysis.provider }}/{{ item.fitment.llm_analysis.model }}):** {{ item.fitment.llm_analysis.rationale }}
+{% endif %}{% endif %}
+{% endfor %}

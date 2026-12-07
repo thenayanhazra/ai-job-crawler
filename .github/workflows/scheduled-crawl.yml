@@ -1,0 +1,111 @@
+name: Scheduled Job Crawl
+
+# Ready-to-enable daily crawl workflow.
+# Configure these repository secrets in GitHub Settings -> Secrets and variables -> Actions:
+#   - CRAWLER_PROFILE_YAML : Your private profile.yaml contents (kept out of git history)
+#   - CRAWLER_CONFIG_YAML  : Optional custom crawler.yaml (defaults to examples/crawler.example.yaml)
+#   - SLACK_WEBHOOK_URL    : Optional Slack incoming webhook for Grade-A/B alerts
+#   - DISCORD_WEBHOOK_URL  : Optional Discord webhook for Grade-A/B alerts
+#   - OPENAI_API_KEY       : Optional LLM key if Stage 2 LLM re-ranking is enabled
+
+on:
+  workflow_dispatch:
+    inputs:
+      enable_llm:
+        description: "Run optional Stage 2 LLM re-ranking on top matches"
+        required: false
+        default: "false"
+        type: string
+      send_notifications:
+        description: "Send Slack/Discord webhook notifications"
+        required: false
+        default: "false"
+        type: string
+  # Uncomment to run automatically every weekday at 07:00 UTC:
+  # schedule:
+  #   - cron: "0 7 * * 1-5"
+
+permissions:
+  contents: read
+
+jobs:
+  crawl-and-score:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install AI Job Crawler
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .
+
+      - name: Materialise private profile and config from secrets
+        env:
+          CRAWLER_PROFILE_YAML: ${{ secrets.CRAWLER_PROFILE_YAML }}
+          CRAWLER_CONFIG_YAML: ${{ secrets.CRAWLER_CONFIG_YAML }}
+        run: |
+          mkdir -p .run_artefacts
+          if [ -n "$CRAWLER_PROFILE_YAML" ]; then
+            printf '%s\n' "$CRAWLER_PROFILE_YAML" > .run_artefacts/profile.yaml
+          else
+            cp examples/profile.example.yaml .run_artefacts/profile.yaml
+          fi
+          if [ -n "$CRAWLER_CONFIG_YAML" ]; then
+            printf '%s\n' "$CRAWLER_CONFIG_YAML" > .run_artefacts/crawler.yaml
+          else
+            cp examples/crawler.example.yaml .run_artefacts/crawler.yaml
+          fi
+
+      - name: Run crawl, fitment scoring, and report generation
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: |
+          LLM_FLAG=""
+          if [ "${{ inputs.enable_llm }}" = "true" ]; then
+            LLM_FLAG="--llm"
+          fi
+          NOTIFY_FLAG=""
+          if [ "${{ inputs.send_notifications }}" = "true" ]; then
+            NOTIFY_FLAG="--notify"
+          fi
+          job-crawler run \
+            --config .run_artefacts/crawler.yaml \
+            --profile .run_artefacts/profile.yaml \
+            --db .run_artefacts/jobs.db \
+            $LLM_FLAG \
+            $NOTIFY_FLAG \
+            --export-format html \
+            --export-output .run_artefacts/fitment-report.html
+          job-crawler export \
+            --config .run_artefacts/crawler.yaml \
+            --profile .run_artefacts/profile.yaml \
+            --db .run_artefacts/jobs.db \
+            --format md \
+            --output .run_artefacts/fitment-digest.md
+          job-crawler export \
+            --config .run_artefacts/crawler.yaml \
+            --profile .run_artefacts/profile.yaml \
+            --db .run_artefacts/jobs.db \
+            --format json \
+            --output .run_artefacts/fitment-results.json
+
+      - name: Upload fitment report artefacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-job-crawler-reports
+          path: |
+            .run_artefacts/fitment-report.html
+            .run_artefacts/fitment-digest.md
+            .run_artefacts/fitment-results.json
+          retention-days: 14

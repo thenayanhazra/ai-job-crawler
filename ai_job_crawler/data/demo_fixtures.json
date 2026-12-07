@@ -1,0 +1,181 @@
+{
+  "profile": {
+    "name": "Alex Morgan",
+    "headline": "Principal AI Security Architect & Security Leader",
+    "summary": "Hands-on security leader and architect specialising in AI and agent security, evidence-backed threat modelling, and enterprise AI governance. Equally comfortable advising boards and shipping security tooling in Python and Rust.",
+    "target_titles": [
+      "Head of AI Security",
+      "Principal AI Security Architect",
+      "Director of AI Security & Governance",
+      "Staff AI Security Engineer",
+      "Principal Security Architect"
+    ],
+    "excluded_titles": [
+      "Junior Security Analyst",
+      "SOC Analyst Tier 1",
+      "Intern"
+    ],
+    "seniority": "principal",
+    "track": "hybrid",
+    "years_experience": 12.0,
+    "skills": [
+      {"name": "ai security", "proficiency": 1.0, "must_have": true},
+      {"name": "threat modelling", "proficiency": 1.0, "must_have": false},
+      {"name": "security architecture", "proficiency": 1.0, "must_have": false},
+      {"name": "ai governance", "proficiency": 0.95, "must_have": false},
+      {"name": "python", "proficiency": 0.95, "must_have": false},
+      {"name": "kubernetes", "proficiency": 0.85, "must_have": false},
+      {"name": "terraform", "proficiency": 0.85, "must_have": false},
+      {"name": "aws", "proficiency": 0.85, "must_have": false},
+      {"name": "prompt injection", "proficiency": 0.95, "must_have": false},
+      {"name": "application security", "proficiency": 0.9, "must_have": false}
+    ],
+    "certifications": ["CISM", "CDPSE", "TOGAF"],
+    "domains": [
+      {
+        "name": "AI & Agent Security",
+        "keywords": ["ai security", "llm", "prompt injection", "agent security", "mcp", "model safety", "ai governance"],
+        "weight": 1.5
+      },
+      {
+        "name": "Cloud & Security Architecture",
+        "keywords": ["security architecture", "threat modelling", "zero trust", "kubernetes", "aws", "cloud security"],
+        "weight": 1.1
+      }
+    ],
+    "preferred_employer_types": ["ai_lab", "security_vendor", "tech_saas"],
+    "avoided_employer_types": ["mssp"],
+    "preferred_work_modes": ["remote", "hybrid"],
+    "strict_remote": false,
+    "preferred_locations": ["UK", "London", "Europe", "Remote"],
+    "min_salary": 180000,
+    "salary_currency": "USD",
+    "soft_exclusions": ["24/7 on-call", "shift rotation"],
+    "hard_dealbreakers": ["top secret clearance", "active polygraph"],
+    "excluded_companies": ["NightShift MSSP"]
+  },
+  "jobs": [
+    {
+      "source_name": "anthropic",
+      "source_type": "greenhouse",
+      "external_id": "demo-gh-101",
+      "url": "https://boards.greenhouse.io/anthropic/jobs/demo-101",
+      "title": "Principal AI Security Architect",
+      "company": "Anthropic",
+      "location": "Remote (UK / US)",
+      "department": "Trust & Security",
+      "work_mode": "remote",
+      "salary_min": 280000,
+      "salary_max": 340000,
+      "salary_currency": "USD",
+      "tags": ["AI Security", "Architecture", "Python"],
+      "description_text": "About the Role:\nJoin our frontier AI research lab as a hands-on Principal AI Security Architect (player-coach) securing agentic workflows, MCP integrations, and model inference platforms.\n\nRequirements:\n- 10+ years in security architecture, threat modelling, and application security.\n- Deep expertise in AI security, prompt injection defences, AI governance, Python, Kubernetes, Terraform, and AWS.\n- Proven leadership advising executives while building production security tooling.\n\nPreferred:\n- CISM, CISSP, or CDPSE certification.\n- Open-source contributions to AI red-teaming or agentic security."
+    },
+    {
+      "source_name": "openai",
+      "source_type": "ashby",
+      "external_id": "demo-ash-202",
+      "url": "https://jobs.ashbyhq.com/openai/demo-202",
+      "title": "Head of AI Security & Governance",
+      "company": "OpenAI",
+      "location": "London / Hybrid",
+      "department": "Security Engineering",
+      "work_mode": "hybrid",
+      "salary_min": 260000,
+      "salary_max": 330000,
+      "salary_currency": "USD",
+      "tags": ["AI Governance", "Leadership", "Security"],
+      "description_text": "Lead enterprise AI security architecture and governance across frontier model deployments.\n\nRequirements:\n- 10+ years of security leadership and security architecture experience.\n- Hands-on leader skilled in AI security, AI governance, threat modelling, Python, and AWS.\n- Strong background in LLM safety evaluations and board reporting.\n\nPreferred:\n- CISM or TOGAF architecture certification."
+    },
+    {
+      "source_name": "cloudflare",
+      "source_type": "greenhouse",
+      "external_id": "demo-gh-303",
+      "url": "https://boards.greenhouse.io/cloudflare/jobs/demo-303",
+      "title": "Staff Security Architect — AI Gateway",
+      "company": "Cloudflare",
+      "location": "Remote (Europe / UK)",
+      "department": "Security",
+      "work_mode": "remote",
+      "salary_min": 210000,
+      "salary_max": 250000,
+      "salary_currency": "USD",
+      "tags": ["Cloud Security", "AI Security", "Zero Trust"],
+      "description_text": "Design next-generation AI Gateway protections for our global cybersecurity platform.\n\nRequirements:\n- 8+ years in security architecture, application security, and threat modelling.\n- Experience with AI security, prompt injection mitigation, Python, Kubernetes, and Terraform.\n\nPreferred:\n- Familiarity with zero trust edge networks and Rust."
+    },
+    {
+      "source_name": "himalayas",
+      "source_type": "himalayas",
+      "external_id": "demo-him-303-dup",
+      "url": "https://himalayas.app/companies/cloudflare/jobs/staff-security-architect-ai-gateway",
+      "title": "Staff Security Architect — AI Gateway",
+      "company": "Cloudflare",
+      "location": "Remote (Europe / UK)",
+      "department": "Security",
+      "work_mode": "remote",
+      "salary_min": 210000,
+      "salary_max": 250000,
+      "salary_currency": "USD",
+      "tags": ["Remote", "Security"],
+      "description_text": "Design next-generation AI Gateway protections for our global cybersecurity platform.\n\nRequirements:\n- 8+ years in security architecture, application security, and threat modelling.\n- Experience with AI security, prompt injection mitigation, Python, Kubernetes, and Terraform.\n\nPreferred:\n- Familiarity with zero trust edge networks and Rust."
+    },
+    {
+      "source_name": "stripe",
+      "source_type": "greenhouse",
+      "external_id": "demo-gh-404",
+      "url": "https://boards.greenhouse.io/stripe/jobs/demo-404",
+      "title": "Senior Cloud Security Engineer",
+      "company": "Stripe",
+      "location": "Dublin / Remote EMEA",
+      "department": "Infrastructure Security",
+      "work_mode": "remote",
+      "tags": ["AWS", "Kubernetes", "Terraform"],
+      "description_text": "Build resilient cloud security guardrails across our global payments developer platform.\n\nRequirements:\n- 6+ years in cloud security engineering with AWS, Kubernetes, Terraform, and Python.\n- Strong application security and threat modelling fundamentals.\n\nPreferred:\n- Exposure to AI security controls for internal ML pipelines."
+    },
+    {
+      "source_name": "weworkremotely",
+      "source_type": "rss",
+      "external_id": "demo-rss-505",
+      "url": "https://weworkremotely.com/remote-jobs/demo-505",
+      "title": "Senior Frontend React Engineer",
+      "company": "PixelCraft",
+      "location": "Remote (Worldwide)",
+      "work_mode": "remote",
+      "salary_min": 120000,
+      "salary_max": 145000,
+      "salary_currency": "USD",
+      "tags": ["React", "TypeScript", "CSS"],
+      "description_text": "Build responsive React and TypeScript design systems for consumer web applications.\n\nRequirements:\n- 5+ years of React, TypeScript, Next.js, GraphQL, and CSS architecture."
+    },
+    {
+      "source_name": "generic_defence",
+      "source_type": "generic",
+      "external_id": "demo-gen-606",
+      "url": "https://careers.defence-example.invalid/jobs/606",
+      "title": "Principal AI Security Architect (Cleared)",
+      "company": "Sentinel Defence Systems",
+      "location": "Cheltenham, UK (Onsite)",
+      "work_mode": "onsite",
+      "salary_min": 160000,
+      "salary_max": 195000,
+      "salary_currency": "GBP",
+      "tags": ["Defence", "AI Security"],
+      "description_text": "Architect secure AI systems for national defence programmes.\n\nRequirements:\n- Active Top Secret clearance and 5 days onsite presence required.\n- Expertise in AI security, threat modelling, and Python."
+    },
+    {
+      "source_name": "jobicy",
+      "source_type": "jobicy",
+      "external_id": "demo-jbc-707",
+      "url": "https://jobicy.com/jobs/demo-707",
+      "title": "SOC Analyst Tier 1",
+      "company": "NightShift MSSP",
+      "location": "Remote",
+      "work_mode": "remote",
+      "salary_min": 55000,
+      "salary_max": 68000,
+      "salary_currency": "USD",
+      "tags": ["SOC", "MSSP"],
+      "description_text": "Monitor SIEM alerts on a 24/7 on-call shift rotation for managed SOC clients."
+    }
+  ]
+}

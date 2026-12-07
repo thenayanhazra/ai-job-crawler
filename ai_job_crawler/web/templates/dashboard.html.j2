@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AI Job Crawler — Local Triage Dashboard</title>
+  <style>
+    :root {
+      --bg: #0f172a; --surface: #1e293b; --surface2: #0b1220; --border: #334155;
+      --text: #e2e8f0; --muted: #94a3b8; --accent: #38bdf8;
+      --a: #22c55e; --b: #38bdf8; --c: #f59e0b; --d: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
+    header { padding: 1.25rem 1.75rem; border-bottom: 1px solid var(--border); background: #111c33; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem; }
+    header h1 { margin: 0; font-size: 1.35rem; }
+    .sub { color: var(--muted); font-size: 0.85rem; }
+    .wrap { max-width: 1320px; margin: 0 auto; padding: 1.25rem 1.75rem 3rem; }
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 0.75rem; margin-bottom: 1rem; }
+    .stat { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 0.8rem 1rem; }
+    .stat .k { font-size: 0.75rem; color: var(--muted); text-transform: uppercase; }
+    .stat .v { font-size: 1.45rem; font-weight: 700; margin-top: 0.1rem; }
+    .bar { display: flex; flex-wrap: wrap; gap: 0.6rem; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 0.8rem; margin-bottom: 1rem; }
+    .bar input, .bar select, .bar button { background: var(--surface2); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 0.48rem 0.7rem; font-size: 0.88rem; }
+    .bar input[type="search"] { flex: 1 1 220px; }
+    .bar button { cursor: pointer; background: #0284c7; border-color: #0284c7; font-weight: 600; }
+    .grid { display: grid; grid-template-columns: 1.25fr 1fr; gap: 1rem; align-items: start; }
+    @media (max-width: 960px) { .grid { grid-template-columns: 1fr; } }
+    .list { display: flex; flex-direction: column; gap: 0.65rem; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 0.9rem 1rem; cursor: pointer; transition: border-color 0.15s; }
+    .card:hover, .card.active { border-color: var(--accent); }
+    .row { display: flex; justify-content: space-between; align-items: flex-start; gap: 0.65rem; }
+    .title { font-weight: 700; font-size: 1rem; }
+    .meta { color: var(--muted); font-size: 0.84rem; margin-top: 0.2rem; }
+    .badge { display: inline-block; padding: 0.16rem 0.5rem; border-radius: 999px; font-size: 0.75rem; font-weight: 600; border: 1px solid var(--border); background: var(--surface2); }
+    .gA { color: var(--a); border-color: var(--a); } .gB { color: var(--b); border-color: var(--b); }
+    .gC { color: var(--c); border-color: var(--c); } .gD { color: var(--d); border-color: var(--d); }
+    .detail { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 1.1rem; position: sticky; top: 1rem; }
+    .triage { display: flex; flex-wrap: wrap; gap: 0.45rem; margin: 0.75rem 0; }
+    .triage button { background: var(--surface2); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 0.4rem 0.7rem; font-size: 0.82rem; cursor: pointer; }
+    .triage button.active { background: #0284c7; border-color: #38bdf8; font-weight: 700; }
+    textarea { width: 100%; min-height: 70px; background: var(--surface2); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 0.55rem; font-family: inherit; }
+    .dim { margin: 0.45rem 0; font-size: 0.85rem; }
+    .track { height: 6px; background: var(--surface2); border-radius: 4px; overflow: hidden; margin-top: 0.2rem; }
+    .fill { height: 100%; background: var(--accent); }
+    a { color: var(--accent); }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>AI Job Crawler — Local Triage Dashboard</h1>
+      <div class="sub">SQLite-backed local interface · Bound to localhost</div>
+    </div>
+    <div id="healthPill" class="badge">Connecting...</div>
+  </header>
+
+  <main class="wrap">
+    <section id="statsGrid" class="stats"></section>
+
+    <section class="bar">
+      <input id="q" type="search" placeholder="Search title, company, skills, location..." />
+      <select id="grade">
+        <option value="">All Grades</option>
+        <option value="A">Grade A</option><option value="B">Grade B</option>
+        <option value="C">Grade C</option><option value="D">Grade D</option>
+      </select>
+      <select id="status">
+        <option value="">Active Statuses</option>
+        <option value="new">New</option><option value="saved">Saved</option>
+        <option value="applied">Applied</option><option value="interviewing">Interviewing</option>
+        <option value="dismissed">Dismissed</option>
+      </select>
+      <select id="workMode">
+        <option value="">All Modes</option>
+        <option value="remote">Remote</option><option value="hybrid">Hybrid</option>
+        <option value="onsite">Onsite</option>
+      </select>
+      <input id="minScore" type="number" min="0" max="100" step="5" placeholder="Min score" style="width:110px" />
+      <label style="display:flex;align-items:center;gap:0.35rem;font-size:0.85rem;">
+        <input id="includeDismissed" type="checkbox" /> Include dismissed
+      </label>
+      <button id="refreshBtn" type="button">Refresh</button>
+    </section>
+
+    <section class="grid">
+      <div id="jobList" class="list"></div>
+      <aside id="detailPane" class="detail">
+        <div class="sub">Select a role on the left to inspect its fitment breakdown and triage it.</div>
+      </aside>
+    </section>
+  </main>
+
+  <script>
+    let currentJobs = [];
+    let selectedId = null;
+
+    function esc(s) {
+      return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+
+    async function loadStats() {
+      const [hRes, sRes] = await Promise.all([fetch("/api/health"), fetch("/api/stats")]);
+      const health = await hRes.json();
+      const stats = await sRes.json();
+      document.getElementById("healthPill").textContent = `Status: ${health.status}`;
+      const g = stats.by_grade || {};
+      const st = stats.by_status || {};
+      document.getElementById("statsGrid").innerHTML = [
+        ["Total Roles", stats.total_jobs || 0],
+        ["Grade A", g.A || 0],
+        ["Grade B", g.B || 0],
+        ["Saved", st.saved || 0],
+        ["Applied", st.applied || 0],
+        ["Interviewing", st.interviewing || 0],
+      ].map(([k, v]) => `<div class="stat"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div></div>`).join("");
+    }
+
+    async function loadJobs() {
+      const params = new URLSearchParams();
+      const q = document.getElementById("q").value.trim();
+      const grade = document.getElementById("grade").value;
+      const status = document.getElementById("status").value;
+      const wm = document.getElementById("workMode").value;
+      const minScore = document.getElementById("minScore").value;
+      const incDis = document.getElementById("includeDismissed").checked;
+      if (q) params.set("q", q);
+      if (grade) params.set("grade", grade);
+      if (status) params.set("status", status);
+      if (wm) params.set("work_mode", wm);
+      if (minScore) params.set("min_score", minScore);
+      if (incDis) params.set("include_dismissed", "true");
+      params.set("limit", "100");
+
+      const res = await fetch(`/api/jobs?${params.toString()}`);
+      const data = await res.json();
+      currentJobs = data.items || [];
+      renderList();
+      if (selectedId) {
+        const found = currentJobs.find((x) => x.job.id === selectedId);
+        if (found) renderDetail(found);
+      }
+    }
+
+    function renderList() {
+      const el = document.getElementById("jobList");
+      if (!currentJobs.length) {
+        el.innerHTML = `<div class="card"><div class="sub">No matching roles found.</div></div>`;
+        return;
+      }
+      el.innerHTML = currentJobs.map((item) => {
+        const g = item.fitment ? item.fitment.grade : "—";
+        const sc = item.fitment ? item.fitment.final_score.toFixed(1) : "—";
+        const active = item.job.id === selectedId ? "active" : "";
+        return `
+          <div class="card ${active}" data-id="${item.job.id}">
+            <div class="row">
+              <div>
+                <div class="title">${esc(item.job.title)}</div>
+                <div class="meta">${esc(item.job.company)} · ${esc(item.job.work_mode)}${item.job.location ? " · " + esc(item.job.location) : ""}</div>
+              </div>
+              <div style="display:flex;gap:0.35rem;flex-wrap:wrap;justify-content:flex-end">
+                <span class="badge g${esc(g)}">${esc(g)} · ${esc(sc)}</span>
+                <span class="badge">${esc(item.status)}</span>
+              </div>
+            </div>
+          </div>`;
+      }).join("");
+      el.querySelectorAll(".card[data-id]").forEach((node) => {
+        node.addEventListener("click", () => {
+          selectedId = parseInt(node.dataset.id, 10);
+          const item = currentJobs.find((x) => x.job.id === selectedId);
+          renderList();
+          if (item) renderDetail(item);
+        });
+      });
+    }
+
+    function renderDetail(item) {
+      const pane = document.getElementById("detailPane");
+      const fit = item.fitment;
+      const statuses = ["new", "saved", "applied", "interviewing", "dismissed"];
+      const dimsHtml = fit ? Object.entries(fit.dimensions || {}).map(([name, d]) => `
+        <div class="dim">
+          <div class="row"><strong>${esc(name)}</strong><span>${Number(d.score).toFixed(1)}/100</span></div>
+          <div class="track"><div class="fill" style="width:${Number(d.score)}%"></div></div>
+        </div>`).join("") : "";
+      const matched = fit ? (fit.matched_skills || []).map((m) => esc(m.skill)).join(", ") : "";
+      const missing = fit ? (fit.missing_skills || []).map(esc).join(", ") : "";
+      pane.innerHTML = `
+        <h2 style="margin:0 0 0.25rem 0;font-size:1.15rem">${esc(item.job.title)}</h2>
+        <div class="meta">${esc(item.job.company)} · ${esc(item.job.location || "Unspecified")} · ${esc(item.job.work_mode)}</div>
+        <div style="margin:0.5rem 0"><a href="${esc(item.job.canonical_url)}" target="_blank" rel="noopener noreferrer">Open original posting ↗</a></div>
+        <div class="triage">
+          ${statuses.map((st) => `<button type="button" class="${item.status === st ? "active" : ""}" data-st="${st}">${esc(st)}</button>`).join("")}
+        </div>
+        <label class="sub" for="notesBox">Notes</label>
+        <textarea id="notesBox">${esc(item.notes || "")}</textarea>
+        <div style="margin-top:0.45rem"><button id="saveNotesBtn" type="button" style="background:#0284c7;color:#fff;border:none;border-radius:6px;padding:0.4rem 0.8rem;cursor:pointer">Save Notes</button></div>
+        ${fit ? `<p style="font-size:0.9rem;margin-top:0.85rem">${esc(fit.summary)}</p>${dimsHtml}` : ""}
+        ${matched ? `<div class="meta" style="margin-top:0.6rem"><strong>Matched:</strong> ${matched}</div>` : ""}
+        ${missing ? `<div class="meta" style="margin-top:0.35rem"><strong>Gaps:</strong> ${missing}</div>` : ""}
+      `;
+      pane.querySelectorAll(".triage button").forEach((btn) => {
+        btn.addEventListener("click", () => updateStatus(item.job.id, btn.dataset.st, document.getElementById("notesBox").value));
+      });
+      document.getElementById("saveNotesBtn").addEventListener("click", () => {
+        updateStatus(item.job.id, item.status, document.getElementById("notesBox").value);
+      });
+    }
+
+    async function updateStatus(jobId, status, notes) {
+      const res = await fetch(`/api/jobs/${jobId}/status`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status, notes }),
+      });
+      if (res.ok) {
+        const updated = await res.json();
+        renderDetail(updated);
+        await Promise.all([loadStats(), loadJobs()]);
+      }
+    }
+
+    ["q", "grade", "status", "workMode", "minScore", "includeDismissed"].forEach((id) => {
+      const el = document.getElementById(id);
+      el.addEventListener("change", loadJobs);
+      if (id === "q") el.addEventListener("input", loadJobs);
+    });
+    document.getElementById("refreshBtn").addEventListener("click", () => Promise.all([loadStats(), loadJobs()]));
+    Promise.all([loadStats(), loadJobs()]);
+  </script>
+</body>
+</html>

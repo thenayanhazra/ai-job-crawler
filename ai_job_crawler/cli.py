@@ -2,17 +2,32 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 from pathlib import Path
 from typing import NoReturn
 
 import click
+import uvicorn
 from pydantic import ValidationError
 from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
 from ai_job_crawler import __version__
-from ai_job_crawler.models import CandidateProfile
+from ai_job_crawler.config import AppConfig, load_config
+from ai_job_crawler.crawler.engine import CrawlEngine
+from ai_job_crawler.demo import run_demo
+from ai_job_crawler.models import (
+    CandidateProfile,
+    CrawlRunSummary,
+    FitGrade,
+    JobQueryFilter,
+    JobStatus,
+    JobWithFitment,
+    WorkMode,
+)
+from ai_job_crawler.notifications import send_notifications
 from ai_job_crawler.profile.extractor import dump_profile_yaml
 from ai_job_crawler.profile.parser import (
     SUPPORTED_STRUCTURED_EXTENSIONS,
@@ -21,6 +36,10 @@ from ai_job_crawler.profile.parser import (
     read_structured_profile_raw,
 )
 from ai_job_crawler.profile.taxonomy import SkillTaxonomy
+from ai_job_crawler.reporting import export_jobs
+from ai_job_crawler.scoring import FitmentScorer, LLMReRanker
+from ai_job_crawler.storage import JobRepository
+from ai_job_crawler.web import create_app
 
 console = Console()
 err_console = Console(stderr=True)
@@ -360,9 +379,7 @@ def _update_gitignore(target_dir: Path) -> tuple[str, int]:
         return "updated", len(missing)
 
     content = (
-        "# AI Job Crawler (privacy-safe defaults)\n"
-        + "\n".join(_PRIVACY_GITIGNORE_ENTRIES)
-        + "\n"
+        "# AI Job Crawler (privacy-safe defaults)\n" + "\n".join(_PRIVACY_GITIGNORE_ENTRIES) + "\n"
     )
     gitignore_path.write_text(content, encoding="utf-8")
     return "created", len(_PRIVACY_GITIGNORE_ENTRIES)
@@ -632,3 +649,919 @@ def profile_validate_cmd(profile_path: Path) -> None:
         f"(hash={loaded.profile_hash[:12]}, skills={len(loaded.skills)}, "
         f"titles={len(loaded.target_titles)}, domains={len(loaded.domains)})"
     )
+
+
+# ---------------------------------------------------------------------------
+# M5 Pipeline, Triage, Export, Notification, Dashboard & Demo Helpers
+# ---------------------------------------------------------------------------
+
+
+def _load_app_config(config_path: Path | None) -> tuple[AppConfig, Path | None]:
+    """Load ``AppConfig`` if provided or if ``crawler.yaml`` exists in CWD."""
+    if config_path is not None:
+        if not config_path.exists():
+            _fail(f"Configuration file not found: {config_path}")
+        try:
+            return load_config(config_path), config_path.resolve().parent
+        except (ValueError, ValidationError, OSError) as exc:
+            _fail(f"Invalid configuration '{config_path}': {exc}")
+
+    default_cfg = Path("crawler.yaml")
+    if default_cfg.exists():
+        try:
+            return load_config(default_cfg), default_cfg.resolve().parent
+        except (ValueError, ValidationError, OSError) as exc:
+            _fail(f"Invalid configuration '{default_cfg}': {exc}")
+
+    return AppConfig(), None
+
+
+def _resolve_path(raw: str | Path | None, base_dir: Path | None) -> Path | None:
+    if raw is None:
+        return None
+    p = Path(raw)
+    if p.is_absolute():
+        return p
+    if p.exists():
+        return p
+    if base_dir is not None:
+        candidate = base_dir / p
+        if candidate.exists():
+            return candidate
+        return candidate
+    return p
+
+
+def _resolve_db_path(db_override: Path | None, cfg: AppConfig, cfg_dir: Path | None) -> Path:
+    if db_override is not None:
+        return db_override
+    raw = Path(cfg.database_path)
+    if raw.is_absolute():
+        return raw
+    if cfg_dir is not None:
+        return cfg_dir / raw
+    return raw
+
+
+def _resolve_profile(
+    profile_override: Path | None,
+    cfg: AppConfig,
+    cfg_dir: Path | None,
+    *,
+    repo: JobRepository | None = None,
+    required: bool = True,
+) -> CandidateProfile | None:
+    taxonomy = SkillTaxonomy.default(custom_aliases=cfg.scoring.custom_aliases or None)
+    if profile_override is not None:
+        if not profile_override.exists():
+            _fail(f"Profile file not found: {profile_override}")
+        try:
+            return load_profile(profile_path=profile_override, taxonomy=taxonomy)
+        except (ProfileParseError, ValidationError, OSError) as exc:
+            _fail(str(exc))
+
+    prof_path = _resolve_path(cfg.profile_path, cfg_dir)
+    res_path = _resolve_path(cfg.resume_path, cfg_dir)
+    prof_exists = prof_path is not None and prof_path.exists()
+    res_exists = res_path is not None and res_path.exists()
+
+    if prof_exists or res_exists:
+        try:
+            return load_profile(
+                profile_path=prof_path if prof_exists else None,
+                resume_path=res_path if res_exists else None,
+                taxonomy=taxonomy,
+            )
+        except (ProfileParseError, ValidationError, OSError) as exc:
+            _fail(str(exc))
+
+    if repo is not None:
+        stored = repo.get_latest_profile()
+        if stored is not None:
+            return stored
+
+    if required:
+        _fail(
+            "No candidate profile found. Pass --profile <path>, configure 'profile_path' in "
+            "crawler.yaml, or import a resume via `job-crawler profile import`."
+        )
+    return None
+
+
+def _parse_enum_list(values: tuple[str, ...], enum_cls: type) -> list | None:
+    if not values:
+        return None
+    parsed = []
+    for raw in values:
+        for tok in raw.split(","):
+            cleaned = tok.strip()
+            if not cleaned:
+                continue
+            try:
+                parsed.append(enum_cls(cleaned))
+            except ValueError as exc:
+                valid = ", ".join(m.value for m in enum_cls)
+                _fail(f"Invalid value '{cleaned}'. Expected one of: {valid}")
+                raise exc
+    return parsed or None
+
+
+def _render_crawl_summary(summary: CrawlRunSummary, *, dry_run: bool = False) -> None:
+    title = (
+        "Crawl Summary (Dry Run)" if dry_run else f"Crawl Summary (Run #{summary.run_id or '—'})"
+    )
+    lines = [
+        f"[cyan]Status:[/cyan] [bold]{summary.status}[/bold]",
+        f"[cyan]Sources:[/cyan] {', '.join(summary.sources) or '—'}",
+        f"[cyan]Fetched:[/cyan] {summary.jobs_fetched}  "
+        f"[green]New:[/green] {summary.jobs_new}  "
+        f"[blue]Updated:[/blue] {summary.jobs_updated}  "
+        f"[dim]Deduplicated:[/dim] {summary.jobs_deduplicated}",
+        f"[cyan]Errors:[/cyan] {len(summary.errors)}",
+    ]
+    border = "green" if not summary.errors else ("yellow" if summary.status == "partial" else "red")
+    console.print(Panel("\n".join(lines), title=title, border_style=border))
+    if summary.errors:
+        err_tbl = Table(title="Isolated Source Errors", show_header=True)
+        err_tbl.add_column("Source", style="bold")
+        err_tbl.add_column("Type")
+        err_tbl.add_column("Message")
+        for err in summary.errors:
+            err_tbl.add_row(err.source_name, err.error_type, err.message[:140])
+        console.print(err_tbl)
+
+
+def _render_jobs_table(
+    items: list[JobWithFitment], total: int, title: str = "Matched Roles"
+) -> None:
+    if not items:
+        console.print("[yellow]No matching roles found.[/yellow]")
+        return
+    table = Table(title=f"{title} (showing {len(items)} of {total})", show_header=True)
+    table.add_column("ID", justify="right", style="dim")
+    table.add_column("Grade", justify="center", style="bold")
+    table.add_column("Score", justify="right")
+    table.add_column("Role", style="bold")
+    table.add_column("Company")
+    table.add_column("Mode")
+    table.add_column("Status")
+    table.add_column("Sources", style="dim")
+
+    grade_colours = {"A": "green", "B": "cyan", "C": "yellow", "D": "red"}
+    for item in items:
+        fit = item.fitment
+        grade = fit.grade.value if fit else "—"
+        col = grade_colours.get(grade, "white")
+        score_str = f"{fit.final_score:.1f}" if fit else "—"
+        table.add_row(
+            str(item.job.id or "—"),
+            f"[{col}]{grade}[/{col}]",
+            score_str,
+            item.job.title[:48],
+            item.job.company[:24],
+            item.job.work_mode.value,
+            item.status.value,
+            ",".join(item.sources)[:24],
+        )
+    console.print(table)
+
+
+def _execute_score(
+    repo: JobRepository,
+    cfg: AppConfig,
+    profile: CandidateProfile,
+    *,
+    rescore: bool = False,
+    use_llm: bool | None = None,
+    top_k: int | None = None,
+) -> list[JobWithFitment]:
+    repo.save_profile(profile)
+    scorer = FitmentScorer(cfg.scoring)
+    jobs_to_score = repo.get_unscored_jobs(
+        profile.profile_hash,
+        scorer.config_hash,
+        rescore=rescore,
+    )
+    if jobs_to_score:
+        all_jobs = repo.get_all_jobs(active_only=True)
+        # Build shared corpus index across all active jobs for stable IDF
+        full_scores = scorer.score_jobs(all_jobs, profile)
+        target_ids = {j.id for j in jobs_to_score}
+        selected_pairs = [
+            (j, r) for j, r in zip(all_jobs, full_scores, strict=True) if j.id in target_ids
+        ]
+
+        llm_active = cfg.llm.enabled if use_llm is None else use_llm
+        if llm_active and selected_pairs:
+            reranker = LLMReRanker(cfg.llm, cfg.scoring)
+            final_results = asyncio.run(reranker.rerank_top_k(selected_pairs, profile, top_k=top_k))
+        else:
+            final_results = [r for _, r in selected_pairs]
+
+        repo.save_fitments(final_results)
+
+    items, _ = repo.query_jobs(
+        JobQueryFilter(
+            profile_hash=profile.profile_hash,
+            include_dismissed=True,
+            limit=500,
+        )
+    )
+    return items
+
+
+# ---------------------------------------------------------------------------
+# CLI Commands (M5 Full Contract)
+# ---------------------------------------------------------------------------
+
+
+@main.command("crawl")
+@click.option(
+    "--config",
+    "config_path",
+    type=click.Path(dir_okay=False, path_type=Path),
+    default=None,
+    help="Path to crawler.yaml configuration file.",
+)
+@click.option(
+    "--db",
+    "db_path",
+    type=click.Path(dir_okay=False, path_type=Path),
+    default=None,
+    help="Override SQLite database path.",
+)
+@click.option(
+    "--source",
+    "sources",
+    multiple=True,
+    help="Limit crawl to specific named source(s) (repeatable).",
+)
+@click.option(
+    "--browser",
+    "browser_enabled",
+    is_flag=True,
+    default=False,
+    help="Enable Playwright headless browser rendering for generic JS pages.",
+)
+@click.option(
+    "--dry-run",
+    is_flag=True,
+    default=False,
+    help="Crawl and normalise roles without writing to SQLite.",
+)
+def crawl_cmd(
+    config_path: Path | None,
+    db_path: Path | None,
+    sources: tuple[str, ...],
+    browser_enabled: bool,
+    dry_run: bool,
+) -> None:
+    """Crawl configured job sources, normalise postings, and deduplicate into SQLite."""
+    cfg, cfg_dir = _load_app_config(config_path)
+    resolved_db = _resolve_db_path(db_path, cfg, cfg_dir)
+    source_list = list(sources) if sources else None
+
+    try:
+        if dry_run:
+            engine = CrawlEngine(cfg, repo=None)
+            summary = asyncio.run(
+                engine.run(
+                    source_names=source_list,
+                    browser_enabled=True if browser_enabled else None,
+                    dry_run=True,
+                )
+            )
+        else:
+            with JobRepository(resolved_db) as repo:
+                engine = CrawlEngine(cfg, repo=repo)
+                summary = asyncio.run(
+                    engine.run(
+                        source_names=source_list,
+                        browser_enabled=True if browser_enabled else None,
+                        dry_run=False,
+                    )
+                )
+    except ValueError as exc:
+        _fail(str(exc))
+
+    _render_crawl_summary(summary, dry_run=dry_run)
+
+
+@main.command("score")
+@click.option(
+    "--config",
+    "config_path",
+    type=click.Path(dir_okay=False, path_type=Path),
+    default=None,
+    help="Path to crawler.yaml configuration file.",
+)
+@click.option(
+    "--profile",
+    "profile_path",
+    type=click.Path(dir_okay=False, path_type=Path),
+    default=None,
+    help="Path to candidate profile (.yaml/.json).",
+)
+@click.option(
+    "--db",
+    "db_path",
+    type=click.Path(dir_okay=False, path_type=Path),
+    default=None,
+    help="Override SQLite database path.",
+)
+@click.option(
+    "--rescore",
+    is_flag=True,
+    default=False,
+    help="Force re-evaluation of already cached job scores.",
+)
+@click.option(
+    "--llm",
+    "use_llm",
+    is_flag=True,
+    default=False,
+    help="Enable Stage 2 LLM re-ranking on top-K matches.",
+)
+@click.option(
+    "--top-k",
+    type=int,
+    default=None,
+    help="Override number of top deterministic matches sent to Stage 2 LLM.",
+)
+def score_cmd(
+    config_path: Path | None,
+    profile_path: Path | None,
+    db_path: Path | None,
+    rescore: bool,
+    use_llm: bool,
+    top_k: int | None,
+) -> None:
+    """Evaluate stored roles against your candidate profile (Stage 1 + optional Stage 2 LLM)."""
+    cfg, cfg_dir = _load_app_config(config_path)
+    resolved_db = _resolve_db_path(db_path, cfg, cfg_dir)
+
+    with JobRepository(resolved_db) as repo:
+        profile = _resolve_profile(profile_path, cfg, cfg_dir, repo=repo, required=True)
+        assert profile is not None
+        llm_flag: bool | None = True if use_llm else None
+        items = _execute_score(
+            repo,
+            cfg,
+            profile,
+            rescore=rescore,
+            use_llm=llm_flag,
+            top_k=top_k,
+        )
+
+    _render_jobs_table(items[:25], len(items), title=f"Fitment Results ({profile.name})")
+
+
+@main.command("run")
+@click.option(
+    "--config",
+    "config_path",
+    type=click.Path(dir_okay=False, path_type=Path),
+    default=None,
+    help="Path to crawler.yaml configuration file.",
+)
+@click.option(
+    "--profile",
+    "profile_path",
+    type=click.Path(dir_okay=False, path_type=Path),
+    default=None,
+    help="Path to candidate profile (.yaml/.json).",
+)
+@click.option(
+    "--db",
+    "db_path",
+    type=click.Path(dir_okay=False, path_type=Path),
+    default=None,
+    help="Override SQLite database path.",
+)
+@click.option("--source", "sources", multiple=True, help="Restrict crawl to specific source(s).")
+@click.option("--browser", "browser_enabled", is_flag=True, default=False)
+@click.option("--llm", "use_llm", is_flag=True, default=False)
+@click.option("--top-k", type=int, default=None)
+@click.option(
+    "--export-format",
+    type=click.Choice(["html", "md", "json", "csv"], case_sensitive=False),
+    default=None,
+    help="Optional export format to generate after scoring.",
+)
+@click.option(
+    "--export-output",
+    type=click.Path(dir_okay=False, path_type=Path),
+    default=None,
+    help="Destination path for --export-format.",
+)
+@click.option(
+    "--notify",
+    is_flag=True,
+    default=False,
+    help="Send webhook notifications for newly discovered high-fit matches.",
+)
+@click.option("--dry-run", is_flag=True, default=False)
+def run_cmd(
+    config_path: Path | None,
+    profile_path: Path | None,
+    db_path: Path | None,
+    sources: tuple[str, ...],
+    browser_enabled: bool,
+    use_llm: bool,
+    top_k: int | None,
+    export_format: str | None,
+    export_output: Path | None,
+    notify: bool,
+    dry_run: bool,
+) -> None:
+    """Execute full pipeline: crawl -> score -> optional export -> optional notify."""
+    cfg, cfg_dir = _load_app_config(config_path)
+    resolved_db = _resolve_db_path(db_path, cfg, cfg_dir)
+    source_list = list(sources) if sources else None
+
+    if dry_run:
+        engine = CrawlEngine(cfg, repo=None)
+        try:
+            summary = asyncio.run(
+                engine.run(
+                    source_names=source_list,
+                    browser_enabled=True if browser_enabled else None,
+                    dry_run=True,
+                )
+            )
+        except ValueError as exc:
+            _fail(str(exc))
+        _render_crawl_summary(summary, dry_run=True)
+        return
+
+    with JobRepository(resolved_db) as repo:
+        engine = CrawlEngine(cfg, repo=repo)
+        try:
+            summary = asyncio.run(
+                engine.run(
+                    source_names=source_list,
+                    browser_enabled=True if browser_enabled else None,
+                    dry_run=False,
+                )
+            )
+        except ValueError as exc:
+            _fail(str(exc))
+        _render_crawl_summary(summary)
+
+        profile = _resolve_profile(profile_path, cfg, cfg_dir, repo=repo, required=True)
+        assert profile is not None
+        llm_flag: bool | None = True if use_llm else None
+        items = _execute_score(repo, cfg, profile, use_llm=llm_flag, top_k=top_k)
+        _render_jobs_table(items[:20], len(items), title="Pipeline Fitment Summary")
+
+        if export_format:
+            out_path = export_output or Path(f"fitment-report.{export_format.lower()}")
+            visible_items, _ = repo.query_jobs(
+                JobQueryFilter(profile_hash=profile.profile_hash, limit=500)
+            )
+            written = export_jobs(visible_items, export_format, out_path, profile=profile)
+            console.print(f"[green]Exported {export_format.upper()} report:[/green] {written}")
+
+        if notify:
+            eligible = repo.get_unnotified_jobs(
+                cfg.notifications.min_grade,
+                profile_hash=profile.profile_hash,
+                new_only=False,
+                limit=cfg.notifications.max_items,
+            )
+            nres = asyncio.run(send_notifications(eligible, cfg.notifications, repo=repo))
+            console.print(
+                f"[cyan]Notifications:[/cyan] eligible={nres.eligible_count}, "
+                f"channels={nres.sent_channels or 'none'}"
+            )
+
+
+@main.command("list")
+@click.option(
+    "--config", "config_path", type=click.Path(dir_okay=False, path_type=Path), default=None
+)
+@click.option("--db", "db_path", type=click.Path(dir_okay=False, path_type=Path), default=None)
+@click.option("--min-score", type=float, default=None)
+@click.option("--grade", "grades", multiple=True, help="Filter by grade(s), e.g. A or A,B.")
+@click.option("--new-only", is_flag=True, default=False)
+@click.option("--status", "statuses", multiple=True, help="Filter by triage status.")
+@click.option("--work-mode", "work_modes", multiple=True, help="Filter by work mode.")
+@click.option("--source", "source_name", type=str, default=None)
+@click.option("--query", type=str, default=None)
+@click.option("--include-dismissed", is_flag=True, default=False)
+@click.option("--limit", type=int, default=50, show_default=True)
+@click.option("--json", "as_json", is_flag=True, default=False)
+def list_cmd(
+    config_path: Path | None,
+    db_path: Path | None,
+    min_score: float | None,
+    grades: tuple[str, ...],
+    new_only: bool,
+    statuses: tuple[str, ...],
+    work_modes: tuple[str, ...],
+    source_name: str | None,
+    query: str | None,
+    include_dismissed: bool,
+    limit: int,
+    as_json: bool,
+) -> None:
+    """List stored jobs ordered by fitment score."""
+    cfg, cfg_dir = _load_app_config(config_path)
+    resolved_db = _resolve_db_path(db_path, cfg, cfg_dir)
+    parsed_grades = _parse_enum_list(grades, FitGrade)
+    parsed_statuses = _parse_enum_list(statuses, JobStatus)
+    parsed_modes = _parse_enum_list(work_modes, WorkMode)
+
+    with JobRepository(resolved_db) as repo:
+        flt = JobQueryFilter(
+            min_score=min_score,
+            grades=parsed_grades,
+            statuses=parsed_statuses,
+            work_modes=parsed_modes,
+            source_name=source_name,
+            query=query,
+            new_only=new_only,
+            include_dismissed=include_dismissed,
+            limit=limit,
+        )
+        items, total = repo.query_jobs(flt)
+
+    if as_json:
+        click.echo(
+            json.dumps(
+                {"total": total, "items": [item.model_dump(mode="json") for item in items]},
+                indent=2,
+            )
+        )
+        return
+
+    _render_jobs_table(items, total)
+
+
+@main.command("search")
+@click.argument("query", type=str)
+@click.option(
+    "--config", "config_path", type=click.Path(dir_okay=False, path_type=Path), default=None
+)
+@click.option("--db", "db_path", type=click.Path(dir_okay=False, path_type=Path), default=None)
+@click.option("--min-score", type=float, default=None)
+@click.option("--grade", "grades", multiple=True)
+@click.option("--limit", type=int, default=50, show_default=True)
+@click.option("--json", "as_json", is_flag=True, default=False)
+def search_cmd(
+    query: str,
+    config_path: Path | None,
+    db_path: Path | None,
+    min_score: float | None,
+    grades: tuple[str, ...],
+    limit: int,
+    as_json: bool,
+) -> None:
+    """Search stored jobs by keyword across titles, companies, locations, tags, and JDs."""
+    cfg, cfg_dir = _load_app_config(config_path)
+    resolved_db = _resolve_db_path(db_path, cfg, cfg_dir)
+    parsed_grades = _parse_enum_list(grades, FitGrade)
+
+    with JobRepository(resolved_db) as repo:
+        items, total = repo.query_jobs(
+            JobQueryFilter(
+                query=query,
+                min_score=min_score,
+                grades=parsed_grades,
+                limit=limit,
+            )
+        )
+
+    if as_json:
+        click.echo(
+            json.dumps(
+                {"total": total, "items": [item.model_dump(mode="json") for item in items]},
+                indent=2,
+            )
+        )
+        return
+
+    _render_jobs_table(items, total, title=f"Search: '{query}'")
+
+
+@main.command("show")
+@click.argument("job_id", type=int)
+@click.option(
+    "--config", "config_path", type=click.Path(dir_okay=False, path_type=Path), default=None
+)
+@click.option("--db", "db_path", type=click.Path(dir_okay=False, path_type=Path), default=None)
+@click.option("--json", "as_json", is_flag=True, default=False)
+def show_cmd(
+    job_id: int,
+    config_path: Path | None,
+    db_path: Path | None,
+    as_json: bool,
+) -> None:
+    """Display detailed fitment breakdown, evidence, skills, and LLM review for a job."""
+    cfg, cfg_dir = _load_app_config(config_path)
+    resolved_db = _resolve_db_path(db_path, cfg, cfg_dir)
+
+    with JobRepository(resolved_db) as repo:
+        item = repo.get_job_with_fitment(job_id)
+
+    if item is None:
+        _fail(f"Job ID {job_id} not found.")
+
+    if as_json:
+        click.echo(item.model_dump_json(indent=2))
+        return
+
+    job = item.job
+    fit = item.fitment
+    header = [
+        f"[bold]{job.title}[/bold] — {job.company}",
+        f"[cyan]URL:[/cyan] {job.canonical_url}",
+        f"[cyan]Location / Mode:[/cyan] {job.location or 'Unspecified'} ({job.work_mode.value})",
+        f"[cyan]Seniority / Track / Employer:[/cyan] {job.inferred_seniority.value} / "
+        f"{job.inferred_track.value} / {job.inferred_employer_type.value}",
+        f"[cyan]Sources:[/cyan] {', '.join(item.sources)}  "
+        f"[cyan]Status:[/cyan] {item.status.value}",
+    ]
+    if item.notes:
+        header.append(f"[cyan]Notes:[/cyan] {item.notes}")
+    if fit is not None:
+        header.append(
+            f"[cyan]Fitment:[/cyan] [bold]Grade {fit.grade.value}[/bold] "
+            f"({fit.final_score:.1f}/100; deterministic {fit.deterministic_score:.1f})"
+        )
+        header.append(f"\n{fit.summary}")
+    console.print(Panel("\n".join(header), title=f"Job #{job.id}", border_style="blue"))
+
+    if fit is not None and fit.dimensions:
+        dtbl = Table(title="Dimension Breakdown", show_header=True)
+        dtbl.add_column("Dimension", style="bold")
+        dtbl.add_column("Score", justify="right")
+        dtbl.add_column("Weight", justify="right")
+        dtbl.add_column("Evidence")
+        for dname, dim in fit.dimensions.items():
+            dtbl.add_row(
+                dname,
+                f"{dim.score:.1f}/100",
+                f"{dim.weight * 100:.0f}%",
+                " | ".join(dim.evidence),
+            )
+        console.print(dtbl)
+
+        if fit.matched_skills:
+            console.print(
+                "[green]Matched skills:[/green] "
+                + ", ".join(f"{m.skill} ({m.matched_in})" for m in fit.matched_skills)
+            )
+        if fit.missing_skills:
+            console.print("[red]Missing skills:[/red] " + ", ".join(fit.missing_skills))
+        if fit.disqualification_reasons:
+            console.print(
+                "[bold red]Disqualifications:[/bold red] " + "; ".join(fit.disqualification_reasons)
+            )
+        if fit.llm_analysis is not None:
+            llm = fit.llm_analysis
+            llm_lines = [
+                f"[bold]{llm.provider}/{llm.model}[/bold] — Score {llm.llm_score:.1f}/100",
+                llm.rationale,
+            ]
+            if llm.talking_points:
+                llm_lines.append("[cyan]Talking points:[/cyan] " + "; ".join(llm.talking_points))
+            if llm.resume_tailoring_tips:
+                llm_lines.append(
+                    "[cyan]Tailoring tips:[/cyan] " + "; ".join(llm.resume_tailoring_tips)
+                )
+            if llm.red_flags:
+                llm_lines.append("[yellow]Red flags:[/yellow] " + "; ".join(llm.red_flags))
+            console.print(Panel("\n".join(llm_lines), title="Stage 2 LLM Review"))
+
+
+@main.command("mark")
+@click.argument("job_id", type=int)
+@click.argument(
+    "status",
+    type=click.Choice(
+        ["new", "saved", "applied", "interviewing", "dismissed"], case_sensitive=False
+    ),
+)
+@click.option("--note", "note", type=str, default=None, help="Optional triage note to save.")
+@click.option(
+    "--config", "config_path", type=click.Path(dir_okay=False, path_type=Path), default=None
+)
+@click.option("--db", "db_path", type=click.Path(dir_okay=False, path_type=Path), default=None)
+def mark_cmd(
+    job_id: int,
+    status: str,
+    note: str | None,
+    config_path: Path | None,
+    db_path: Path | None,
+) -> None:
+    """Update candidate triage status and optional note for a job."""
+    cfg, cfg_dir = _load_app_config(config_path)
+    resolved_db = _resolve_db_path(db_path, cfg, cfg_dir)
+
+    with JobRepository(resolved_db) as repo:
+        try:
+            updated = repo.update_job_status(job_id, JobStatus(status.lower()), notes=note)
+        except KeyError:
+            _fail(f"Job ID {job_id} not found.")
+
+    console.print(
+        f"[green]Updated job #{updated.job.id}[/green] ({updated.job.title} at "
+        f"{updated.job.company}) -> status=[bold]{updated.status.value}[/bold]"
+        + (f" | note='{updated.notes}'" if updated.notes else "")
+    )
+
+
+@main.command("export")
+@click.option(
+    "--format",
+    "fmt",
+    required=True,
+    type=click.Choice(["html", "md", "json", "csv"], case_sensitive=False),
+    help="Output report format.",
+)
+@click.option(
+    "--output",
+    "output_path",
+    required=True,
+    type=click.Path(dir_okay=False, path_type=Path),
+    help="Destination file path.",
+)
+@click.option(
+    "--config", "config_path", type=click.Path(dir_okay=False, path_type=Path), default=None
+)
+@click.option(
+    "--profile", "profile_path", type=click.Path(dir_okay=False, path_type=Path), default=None
+)
+@click.option("--db", "db_path", type=click.Path(dir_okay=False, path_type=Path), default=None)
+@click.option("--min-score", type=float, default=None)
+@click.option("--grade", "grades", multiple=True)
+@click.option("--status", "statuses", multiple=True)
+@click.option("--new-only", is_flag=True, default=False)
+def export_cmd(
+    fmt: str,
+    output_path: Path,
+    config_path: Path | None,
+    profile_path: Path | None,
+    db_path: Path | None,
+    min_score: float | None,
+    grades: tuple[str, ...],
+    statuses: tuple[str, ...],
+    new_only: bool,
+) -> None:
+    """Export matched roles to interactive HTML, Markdown digest, JSON, or CSV."""
+    cfg, cfg_dir = _load_app_config(config_path)
+    resolved_db = _resolve_db_path(db_path, cfg, cfg_dir)
+    parsed_grades = _parse_enum_list(grades, FitGrade)
+    parsed_statuses = _parse_enum_list(statuses, JobStatus)
+
+    with JobRepository(resolved_db) as repo:
+        profile = _resolve_profile(profile_path, cfg, cfg_dir, repo=repo, required=False)
+        items, _ = repo.query_jobs(
+            JobQueryFilter(
+                min_score=min_score,
+                grades=parsed_grades,
+                statuses=parsed_statuses,
+                new_only=new_only,
+                profile_hash=profile.profile_hash if profile else None,
+                limit=5000,
+            )
+        )
+
+    written = export_jobs(items, fmt, output_path, profile=profile)
+    console.print(f"[green]Exported {len(items)} role(s) to {written} ({fmt.upper()}).[/green]")
+
+
+@main.command("notify")
+@click.option(
+    "--config", "config_path", type=click.Path(dir_okay=False, path_type=Path), default=None
+)
+@click.option("--db", "db_path", type=click.Path(dir_okay=False, path_type=Path), default=None)
+@click.option(
+    "--min-grade",
+    type=click.Choice(["A", "B", "C", "D"], case_sensitive=False),
+    default=None,
+)
+@click.option("--new-only", is_flag=True, default=False)
+@click.option("--dry-run", is_flag=True, default=False)
+def notify_cmd(
+    config_path: Path | None,
+    db_path: Path | None,
+    min_grade: str | None,
+    new_only: bool,
+    dry_run: bool,
+) -> None:
+    """Send Slack/Discord webhook notifications for unnotified high-fit roles."""
+    cfg, cfg_dir = _load_app_config(config_path)
+    resolved_db = _resolve_db_path(db_path, cfg, cfg_dir)
+    threshold = FitGrade(min_grade.upper()) if min_grade else cfg.notifications.min_grade
+
+    with JobRepository(resolved_db) as repo:
+        eligible = repo.get_unnotified_jobs(
+            threshold,
+            new_only=new_only,
+            limit=cfg.notifications.max_items,
+        )
+        nres = asyncio.run(
+            send_notifications(eligible, cfg.notifications, repo=repo, dry_run=dry_run)
+        )
+
+    if dry_run:
+        console.print(
+            f"[yellow]Dry run:[/yellow] {nres.eligible_count} eligible role(s) "
+            f"(min grade {threshold.value})."
+        )
+        if nres.payloads:
+            click.echo(json.dumps(nres.payloads, indent=2))
+        return
+
+    if nres.errors and not nres.sent_channels:
+        _fail("; ".join(nres.errors))
+
+    console.print(
+        f"[green]Notified {len(nres.notified_job_ids)} role(s)[/green] via "
+        f"{', '.join(nres.sent_channels) or 'none'}."
+    )
+
+
+@main.command("serve")
+@click.option(
+    "--config", "config_path", type=click.Path(dir_okay=False, path_type=Path), default=None
+)
+@click.option("--db", "db_path", type=click.Path(dir_okay=False, path_type=Path), default=None)
+@click.option("--host", type=str, default="127.0.0.1", show_default=True)
+@click.option("--port", type=int, default=8080, show_default=True)
+def serve_cmd(
+    config_path: Path | None,
+    db_path: Path | None,
+    host: str,
+    port: int,
+) -> None:
+    """Launch the local FastAPI triage dashboard bound to localhost."""
+    cfg, cfg_dir = _load_app_config(config_path)
+    resolved_db = _resolve_db_path(db_path, cfg, cfg_dir)
+    app = create_app(resolved_db)
+    console.print(f"[green]Starting local dashboard at http://{host}:{port}[/green]")
+    uvicorn.run(app, host=host, port=port, log_level="info")
+
+
+@main.command("status")
+@click.option(
+    "--config", "config_path", type=click.Path(dir_okay=False, path_type=Path), default=None
+)
+@click.option("--db", "db_path", type=click.Path(dir_okay=False, path_type=Path), default=None)
+@click.option("--json", "as_json", is_flag=True, default=False)
+def status_cmd(
+    config_path: Path | None,
+    db_path: Path | None,
+    as_json: bool,
+) -> None:
+    """Display database counts, grade distribution, triage summary, and last crawl run."""
+    cfg, cfg_dir = _load_app_config(config_path)
+    resolved_db = _resolve_db_path(db_path, cfg, cfg_dir)
+
+    with JobRepository(resolved_db) as repo:
+        stats = repo.get_stats()
+
+    if as_json:
+        click.echo(json.dumps(stats, indent=2))
+        return
+
+    grades = stats["by_grade"]
+    statuses = stats["by_status"]
+    lines = [
+        f"[cyan]Database:[/cyan] {resolved_db}",
+        f"[cyan]Total Active Jobs:[/cyan] [bold]{stats['total_jobs']}[/bold]",
+        f"[cyan]Grades:[/cyan] A={grades.get('A', 0)} · B={grades.get('B', 0)} · "
+        f"C={grades.get('C', 0)} · D={grades.get('D', 0)}",
+        f"[cyan]Triage:[/cyan] new={statuses.get('new', 0)} · saved={statuses.get('saved', 0)} · "
+        f"applied={statuses.get('applied', 0)} · interviewing={statuses.get('interviewing', 0)} · "
+        f"dismissed={statuses.get('dismissed', 0)}",
+    ]
+    if stats["last_run"]:
+        lr = stats["last_run"]
+        lines.append(
+            f"[cyan]Last Crawl Run:[/cyan] #{lr['run_id']} ({lr['status']}, "
+            f"fetched={lr['jobs_fetched']}, new={lr['jobs_new']}, errors={len(lr['errors'])})"
+        )
+    console.print(Panel("\n".join(lines), title="AI Job Crawler Status", border_style="blue"))
+
+
+@main.command("demo")
+@click.option(
+    "--out-dir",
+    type=click.Path(file_okay=False, path_type=Path),
+    default=Path("./demo-output"),
+    show_default=True,
+    help="Output directory for demo SQLite DB and HTML/MD/JSON/CSV reports.",
+)
+def demo_cmd(out_dir: Path) -> None:
+    """Run a zero-network, zero-API-key end-to-end showcase on bundled fixtures."""
+    res = run_demo(out_dir)
+    _render_crawl_summary(res.summary)
+    _render_jobs_table(res.items, len(res.items), title=f"Offline Demo ({res.profile.name})")
+    artefact_lines = [
+        f"[cyan]SQLite DB:[/cyan] {res.db_path}",
+        *(f"[cyan]{k.upper()}:[/cyan] {path}" for k, path in res.exported_files.items()),
+    ]
+    console.print(Panel("\n".join(artefact_lines), title="Demo Artefacts", border_style="green"))

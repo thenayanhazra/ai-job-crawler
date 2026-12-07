@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 name = "ai-job-crawler"
 version = "0.1.0"
 description = "Deterministic-first multi-source job discovery and profile fitment engine with optional LLM deep review"
-# readme = "README.md"  # Enabled in M5 once README.md is authored
+readme = "README.md"
 requires-python = ">=3.11"
 license = { file = "LICENSE" }
 authors = [{ name = "Nayan Hazra" }]
