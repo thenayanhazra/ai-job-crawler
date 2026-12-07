@@ -1,0 +1,145 @@
+# AI Job Crawler — Example Candidate Profile
+# Copy to `profile.yaml` (gitignored by default) or generate from your resume via:
+#   job-crawler profile import /path/to/resume.pdf -o profile.yaml
+# All fields are validated against CandidateProfile (`job-crawler profile validate`).
+
+# --- Identity & positioning ---
+name: "Alex Morgan"
+headline: "Principal AI Security Architect & Security Leader"
+summary: |
+  Hands-on security leader and architect specialising in AI and agent security,
+  evidence-backed threat modelling, and enterprise security governance. Equally
+  comfortable translating AI risk for executive boards and shipping production
+  security tooling in Python and Rust.
+
+# --- Target roles & seniority altitude ---
+target_titles:
+  - "Head of AI Security"
+  - "Principal AI Security Architect"
+  - "Director of AI Security & Governance"
+  - "Staff AI Security Engineer"
+  - "Principal Security Architect"
+excluded_titles:
+  - "Junior Security Analyst"
+  - "SOC Analyst Tier 1"
+  - "Intern"
+  - "Sales Engineer"
+# Seniority: intern|junior|mid|senior|staff|principal|manager|director|executive|unknown
+seniority: "principal"
+track: "hybrid"                     # ic | management | hybrid | advisory | any | unknown
+years_experience: 12.0
+
+# --- Skills, credentials & proof points (weight core strengths higher) ---
+skills:
+  - name: "ai security"
+    proficiency: 1.0
+    must_have: true
+  - name: "threat modelling"
+    proficiency: 1.0
+    must_have: false
+  - name: "security architecture"
+    proficiency: 1.0
+    must_have: false
+  - name: "ai governance"
+    proficiency: 0.95
+    must_have: false
+  - name: "python"
+    proficiency: 0.95
+    must_have: false
+  - name: "kubernetes"
+    proficiency: 0.85
+    must_have: false
+  - name: "terraform"
+    proficiency: 0.85
+    must_have: false
+  - name: "aws"
+    proficiency: 0.85
+    must_have: false
+  - name: "rust"
+    proficiency: 0.75
+    must_have: false
+  - name: "opa"
+    proficiency: 0.80
+    must_have: false
+  - name: "application security"
+    proficiency: 0.90
+    must_have: false
+
+certifications:
+  - "CISM"
+  - "CDPSE"
+  - "TOGAF"
+
+outcomes_and_projects:
+  - >-
+    Designed an enterprise AI security governance framework aligned to NIST AI RMF,
+    ISO/IEC 42001, and the EU AI Act across 40+ production LLM services.
+  - >-
+    Built an automated adversarial testing harness for Model Context Protocol (MCP) tools
+    and prompt-injection resilience, reducing pre-release review cycles by 60%.
+  - >-
+    Led threat modelling and cloud security architecture reviews across multi-region
+    Kubernetes and Terraform estates.
+  - >-
+    Delivered quarterly board-level AI risk reporting backed by measurable Key Risk
+    Indicators (KRIs).
+
+# --- Domains & employer archetypes ---
+domains:
+  - name: "AI & Agent Security"
+    keywords:
+      - "llm security"
+      - "agentic security"
+      - "prompt injection"
+      - "mcp"
+      - "owasp llm"
+      - "mitre atlas"
+      - "ai red teaming"
+    weight: 1.5
+  - name: "Security Architecture & Threat Modelling"
+    keywords:
+      - "threat modelling"
+      - "stride"
+      - "security architecture"
+      - "zero trust"
+      - "cloud security"
+    weight: 1.2
+  - name: "AI Governance & Risk"
+    keywords:
+      - "nist ai rmf"
+      - "iso 42001"
+      - "eu ai act"
+      - "governance"
+      - "board risk"
+    weight: 1.1
+
+preferred_employer_types:
+  - "ai_lab"
+  - "tech_saas"
+  - "security_vendor"
+  - "enterprise"
+avoided_employer_types:
+  - "mssp"
+
+# --- Work mode, locations & compensation ---
+preferred_work_modes:
+  - "remote"
+  - "hybrid"
+strict_remote: false
+preferred_locations:
+  - "Remote"
+  - "United Kingdom"
+  - "Europe"
+  - "United States"
+min_salary: 180000
+salary_currency: "USD"
+
+# --- Filters & dealbreakers ---
+must_have_keywords: []
+soft_exclusions:
+  - "24/7 on-call rotation"
+  - "extensive travel"
+hard_dealbreakers:
+  - "unpaid internship"
+  - "commission only"
+excluded_companies: []

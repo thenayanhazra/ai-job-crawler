@@ -1,0 +1,70 @@
+# Python bytecode & packaging
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+*.whl
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Tool caches & coverage
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.pyright/
+.coverage
+coverage.xml
+htmlcov/
+
+# Secrets & environment variables
+.env
+.env.*
+!.env.example
+
+# Personal resumes, profiles & local configs (privacy-safe defaults)
+profile.yaml
+profile.yml
+profile.json
+crawler.yaml
+crawler.yml
+*.pdf
+*.docx
+resume.*
+cv.*
+
+# Local SQLite databases & crawl state
+.job_crawler/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# Generated reports & demo output
+demo-output/
+reports/
+output/
+*.jsonl
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+
+# Explicitly keep committed examples and test fixtures (including PDF/DOCX fixtures)
+!examples/**
+!tests/fixtures/**
+!tests/e2e/fixtures/**
+
+# Always ignore Python bytecode even inside examples and test fixtures
+**/__pycache__/
+*.py[cod]
+*$py.class

@@ -1,0 +1,147 @@
+# AI Job Crawler — Starter Configuration
+# Copy to `crawler.yaml` (or run `job-crawler init`) and customise for your job search.
+# Secrets (LLM API keys, Slack/Discord webhook URLs) are read ONLY from environment variables.
+
+profile_path: "profile.yaml"
+resume_path: null
+database_path: ".job_crawler/jobs.db"
+
+crawl:
+  user_agent: "AIJobCrawler/0.1 (+https://github.com/thenayanhazra/ai-job-crawler)"
+  respect_robots: true
+  requests_per_second: 1.0
+  min_delay_seconds: 0.5
+  timeout_seconds: 15.0
+  max_retries: 2
+  max_response_bytes: 5242880       # 5 MB response cap
+  max_concurrent_sources: 4
+  max_concurrency_per_host: 2
+  allow_local_hosts: false          # Set true only for local mock test servers
+  browser_enabled: false            # Opt-in Playwright rendering for JS-heavy career pages
+  browser_timeout_seconds: 20.0
+
+sources:
+  # --- Tier 1: Verified Public ATS JSON APIs (high-signal company watchlist) ---
+  - name: "anthropic"
+    type: "greenhouse"
+    enabled: true
+    slug: "anthropic"
+    fetch_full_list: false          # Two-phase summary + detail fetch (avoids 10+ MB payloads)
+
+  - name: "cloudflare"
+    type: "greenhouse"
+    enabled: true
+    slug: "cloudflare"
+    fetch_full_list: false
+
+  - name: "stripe"
+    type: "greenhouse"
+    enabled: true
+    slug: "stripe"
+    fetch_full_list: false
+
+  - name: "palantir"
+    type: "lever"
+    enabled: true
+    slug: "palantir"
+    max_pages: 3
+
+  - name: "openai"
+    type: "ashby"
+    enabled: true
+    slug: "openai"
+
+  - name: "cohere"
+    type: "ashby"
+    enabled: true
+    slug: "cohere"
+
+  - name: "perplexity"
+    type: "ashby"
+    enabled: true
+    slug: "perplexity"
+
+  - name: "linear"
+    type: "ashby"
+    enabled: true
+    slug: "linear"
+
+  - name: "huggingface"
+    type: "workable"
+    enabled: true
+    slug: "huggingface"
+
+  # --- Tier 2: Verified Public Aggregators & RSS Feeds (broad discovery) ---
+  - name: "himalayas"
+    type: "himalayas"
+    enabled: true
+    max_pages: 2
+
+  - name: "jobicy"
+    type: "jobicy"
+    enabled: true
+    max_pages: 2
+
+  - name: "hn_who_is_hiring"
+    type: "hn_algolia"
+    enabled: true
+    max_pages: 2
+
+  - name: "weworkremotely"
+    type: "rss"
+    enabled: true
+    url: "https://weworkremotely.com/remote-jobs.rss"
+
+  - name: "remoteok"
+    type: "remoteok"
+    enabled: true
+
+  - name: "arbeitnow"
+    type: "arbeitnow"
+    enabled: false                  # Opt-in Europe/Germany-focused feed (respects rate limits)
+    max_pages: 1
+
+  # --- Tier 3: Generic Career Page / Optional JS-Rendered Example ---
+  # - name: "custom_careers"
+  #   type: "generic"
+  #   enabled: false
+  #   url: "https://example.com/careers"
+  #   render_js: false
+  #   params:
+  #     max_depth: 1
+
+scoring:
+  weights:
+    skills: 0.35
+    title: 0.20
+    domain: 0.15
+    similarity: 0.15
+    constraints: 0.15
+  grade_thresholds:
+    A: 80.0
+    B: 65.0
+    C: 45.0
+  custom_aliases: {}                # e.g., "ai gov": "ai governance"
+  currency_rates_to_usd:
+    USD: 1.0
+    GBP: 1.27
+    EUR: 1.08
+    CAD: 0.73
+    AUD: 0.65
+    INR: 0.012
+
+llm:
+  enabled: false                    # Deterministic scoring runs with zero API keys by default
+  provider: "openai"                # openai | anthropic | gemini | ollama
+  model: "gpt-4.1-mini"
+  api_key_env: "OPENAI_API_KEY"     # Environment variable name only — never paste secrets here
+  base_url: null                    # Optional custom endpoint (e.g., http://localhost:11434/v1)
+  top_k: 15
+  blend_deterministic_weight: 0.70
+  timeout_seconds: 30.0
+
+notifications:
+  slack_webhook_env: "SLACK_WEBHOOK_URL"
+  discord_webhook_env: "DISCORD_WEBHOOK_URL"
+  min_grade: "B"
+  max_items: 10
