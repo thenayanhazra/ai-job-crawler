@@ -1,0 +1,630 @@
+/**
+ * Deterministic 5-Dimension Fitment Scoring Engine (Browser Port — Parity with Python Engine).
+ *
+ * Weights (auto-normalised):
+ *   skills 0.35 | title 0.20 | domain 0.15 | similarity 0.15 | constraints 0.15
+ * Penalties: soft exclusions -15 each (cap -30); missing must-have -10 each
+ * Disqualifications: excluded_companies, excluded_titles, hard_dealbreakers, strict_remote -> cap <= 25.0, Grade D
+ */
+
+const DEFAULT_WEIGHTS = {
+  skills: 0.35,
+  title: 0.2,
+  domain: 0.15,
+  similarity: 0.15,
+  constraints: 0.15,
+};
+
+const CURRENCY_RATES_TO_USD = {
+  USD: 1.0,
+  GBP: 1.27,
+  EUR: 1.08,
+  CAD: 0.73,
+  AUD: 0.65,
+  INR: 0.012,
+};
+
+const SENIORITY_RANK = {
+  intern: 0,
+  junior: 1,
+  mid: 2,
+  senior: 3,
+  staff: 4,
+  principal: 5,
+  manager: 6,
+  director: 7,
+  executive: 8,
+};
+
+const REGION_SYNONYMS = {
+  uk: ["uk", "united kingdom", "london", "britain", "england", "emea", "europe"],
+  "united kingdom": ["uk", "united kingdom", "london", "britain", "england", "emea", "europe"],
+  us: ["us", "usa", "united states", "america", "north america"],
+  "united states": ["us", "usa", "united states", "america", "north america"],
+  europe: ["europe", "eu", "emea", "uk", "germany", "france", "netherlands", "ireland"],
+  eu: ["eu", "europe", "emea", "germany", "france", "netherlands", "ireland", "spain"],
+  india: ["india", "bengaluru", "bangalore", "hyderabad", "mumbai", "pune", "delhi", "apac"],
+  remote: ["remote", "worldwide", "global", "anywhere", "distributed"],
+};
+
+const STOPWORDS = new Set([
+  "a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "has", "have",
+  "in", "is", "it", "of", "on", "or", "our", "that", "the", "their", "this", "to",
+  "we", "will", "with", "you", "your", "about", "all", "also", "any", "can", "into",
+  "more", "not", "other", "role", "team", "work", "working", "experience", "years",
+]);
+
+const REQ_HEADING_RE =
+  /^\s*(?:#{1,4}\s*)?(?:required(?:\s+qualifications|\s+skills|\s+experience)?|requirements|minimum\s+qualifications|must\s+haves?|what\s+you(?:'ll)?\s+bring|qualifications|who\s+you\s+are)\s*:?\s*$/i;
+const PREF_HEADING_RE =
+  /^\s*(?:#{1,4}\s*)?(?:preferred(?:\s+qualifications|\s+skills|\s+experience)?|nice\s+to\s+haves?|bonus(?:\s+points|\s+skills)?|desirable|additional\s+qualifications|plus(?:es)?)\s*:?\s*$/i;
+const OTHER_HEADING_RE =
+  /^\s*(?:#{1,4}\s*)?(?:about\s+(?:us|the\s+role|the\s+company)|benefits|compensation|perks|equal\s+opportunity|how\s+to\s+apply|responsibilities|what\s+you(?:'ll)?\s+do)\s*:?\s*$/i;
+
+function escapeRe(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function containsPhrase(text, phrase) {
+  const clean = String(phrase || "").trim();
+  if (!clean) return false;
+  return new RegExp(`(?<![A-Za-z0-9_])${escapeRe(clean)}(?![A-Za-z0-9_])`, "i").test(text);
+}
+
+function splitJobSections(text) {
+  const req = [];
+  const pref = [];
+  const gen = [];
+  let bucket = "general";
+  for (const line of String(text || "").split("\n")) {
+    const s = line.trim();
+    if (!s) continue;
+    if (s.length <= 80 && REQ_HEADING_RE.test(s)) {
+      bucket = "required";
+      continue;
+    }
+    if (s.length <= 80 && PREF_HEADING_RE.test(s)) {
+      bucket = "preferred";
+      continue;
+    }
+    if (s.length <= 80 && OTHER_HEADING_RE.test(s)) {
+      bucket = "general";
+      continue;
+    }
+    if (bucket === "required") req.push(s);
+    else if (bucket === "preferred") pref.push(s);
+    else gen.push(s);
+  }
+  return [req.join("\n"), pref.join("\n"), gen.join("\n")];
+}
+
+function matchCoverage(jdSkills, candMap) {
+  if (!jdSkills.length) return [1.0, [], []];
+  const matched = [];
+  const missing = [];
+  let earned = 0;
+  for (const sk of jdSkills) {
+    if (candMap.has(sk)) {
+      const prof = candMap.get(sk);
+      matched.push([sk, prof]);
+      earned += 0.65 + 0.35 * prof;
+    } else {
+      missing.push(sk);
+    }
+  }
+  return [Math.min(1.0, earned / jdSkills.length), matched, missing];
+}
+
+function scoreSkills(job, profile, taxonomy, weight) {
+  const candMap = new Map();
+  const mustHave = new Set();
+  for (const entry of profile.skills || []) {
+    const name = typeof entry === "string" ? entry : entry.name;
+    const prof = typeof entry === "string" ? 1.0 : Number(entry.proficiency ?? 1.0);
+    const mh = typeof entry === "object" && Boolean(entry.must_have);
+    const canon = taxonomy.normalizeSkill(name);
+    if (!canon) continue;
+    candMap.set(canon, Math.max(candMap.get(canon) || 0, prof));
+    if (mh) mustHave.add(canon);
+  }
+
+  const fullJd = `${job.title || ""}\n${(job.tags || []).join(" ")}\n${job.description_text || ""}`.trim();
+  const [reqText, prefText] = splitJobSections(job.description_text || "");
+  const reqSkills = reqText ? taxonomy.extractSkills(reqText) : [];
+  const prefSkills = (prefText ? taxonomy.extractSkills(prefText) : []).filter(
+    (s) => !reqSkills.includes(s)
+  );
+  const allJdSkills = taxonomy.extractSkills(fullJd);
+  const allJdSet = new Set(allJdSkills);
+
+  const matchedSkills = [];
+  let missingSkills = [];
+  const evidence = [];
+  let baseRatio = 0.55;
+
+  if (reqSkills.length && prefSkills.length) {
+    const [rc, rm, rmiss] = matchCoverage(reqSkills, candMap);
+    const [pc, pm, pmiss] = matchCoverage(prefSkills, candMap);
+    baseRatio = 0.72 * rc + 0.28 * pc;
+    rm.forEach(([skill, proficiency]) => matchedSkills.push({ skill, matched_in: "required", proficiency }));
+    pm.forEach(([skill, proficiency]) => matchedSkills.push({ skill, matched_in: "preferred", proficiency }));
+    missingSkills = [...rmiss, ...pmiss];
+    evidence.push(`Required matched: ${rm.length}/${reqSkills.length}; preferred: ${pm.length}/${prefSkills.length}.`);
+  } else if (reqSkills.length) {
+    const [rc, rm, rmiss] = matchCoverage(reqSkills, candMap);
+    const extra = allJdSkills.filter((s) => !reqSkills.includes(s));
+    const [ec, em] = matchCoverage(extra, candMap);
+    baseRatio = extra.length ? 0.8 * rc + 0.2 * ec : rc;
+    rm.forEach(([skill, proficiency]) => matchedSkills.push({ skill, matched_in: "required", proficiency }));
+    em.forEach(([skill, proficiency]) => matchedSkills.push({ skill, matched_in: "general", proficiency }));
+    missingSkills = rmiss;
+    evidence.push(`Required skills matched: ${rm.length}/${reqSkills.length}.`);
+  } else if (allJdSkills.length) {
+    const [gc, gm, gmiss] = matchCoverage(allJdSkills, candMap);
+    baseRatio = gc;
+    gm.forEach(([skill, proficiency]) => matchedSkills.push({ skill, matched_in: "general", proficiency }));
+    missingSkills = gmiss;
+    evidence.push(`Skills matched: ${gm.length}/${allJdSkills.length}.`);
+  } else {
+    evidence.push("No taxonomy skills detected in posting (neutral baseline).");
+  }
+
+  const jdCerts = taxonomy.extractCertifications(fullJd);
+  const candCerts = (profile.certifications || []).map((c) => taxonomy.normalizeCert(c)).filter(Boolean);
+  let certBonus = 0;
+  const matchedCerts = jdCerts.filter((jc) => candCerts.some((cc) => taxonomy.areCertsEquivalent(cc, jc)));
+  if (jdCerts.length && matchedCerts.length) {
+    certBonus = Math.min(12.0, 12.0 * (matchedCerts.length / jdCerts.length));
+    evidence.push(`Certifications matched: ${matchedCerts.join(", ")}.`);
+  }
+
+  const penalties = [];
+  const fullLower = fullJd.toLowerCase();
+  for (const mh of mustHave) {
+    if (!allJdSet.has(mh) && !fullLower.includes(mh)) {
+      penalties.push([10.0, `Must-have skill absent: '${mh}' (-10.0)`]);
+    }
+  }
+  for (const kw of profile.must_have_keywords || []) {
+    const clean = String(kw || "").trim().toLowerCase();
+    if (clean && !fullLower.includes(clean)) {
+      penalties.push([10.0, `Must-have keyword absent: '${kw}' (-10.0)`]);
+    }
+  }
+
+  const score = Math.max(0, Math.min(100, Math.round((baseRatio * 100 + certBonus) * 100) / 100));
+  return {
+    dim: { name: "skills", score, weight, weighted_contribution: Math.round(score * weight * 100) / 100, evidence },
+    matchedSkills,
+    missingSkills,
+    penalties,
+  };
+}
+
+function titleTokens(t) {
+  const stop = new Set(["of", "and", "the", "for", "in", "to"]);
+  return new Set((String(t || "").toLowerCase().match(/[a-z0-9+#.]+/g) || []).filter((x) => x.length > 1 && !stop.has(x)));
+}
+
+function charBigrams(t) {
+  const clean = String(t || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  if (clean.length < 2) return new Set(clean ? [clean] : []);
+  const set = new Set();
+  for (let i = 0; i < clean.length - 1; i++) set.add(clean.slice(i, i + 2));
+  return set;
+}
+
+function pairSimilarity(a, b) {
+  const ta = titleTokens(a);
+  const tb = titleTokens(b);
+  let interT = 0;
+  for (const x of ta) if (tb.has(x)) interT++;
+  const unionT = ta.size + tb.size - interT;
+  const jaccard = unionT > 0 ? interT / unionT : 0;
+
+  const ba = charBigrams(a);
+  const bb = charBigrams(b);
+  let interB = 0;
+  for (const x of ba) if (bb.has(x)) interB++;
+  const dice = ba.size + bb.size > 0 ? (2 * interB) / (ba.size + bb.size) : 0;
+  return 0.65 * jaccard + 0.35 * dice;
+}
+
+function scoreTitle(job, profile, taxonomy, weight) {
+  const evidence = [];
+  const jobVars = taxonomy.expandTitleSynonyms(job.title || "");
+  let titleRatio = 0.6;
+
+  if ((profile.target_titles || []).length) {
+    let bestSim = 0;
+    let bestTarget = profile.target_titles[0];
+    for (const target of profile.target_titles) {
+      const tVars = taxonomy.expandTitleSynonyms(target);
+      for (const tv of tVars) {
+        for (const jv of jobVars.length ? jobVars : [String(job.title || "").toLowerCase()]) {
+          const sim = pairSimilarity(tv, jv);
+          if (sim > bestSim) {
+            bestSim = sim;
+            bestTarget = target;
+          }
+        }
+      }
+    }
+    titleRatio = bestSim;
+    evidence.push(`Best title match: '${job.title}' vs '${bestTarget}' (${Math.round(titleRatio * 100)}%).`);
+  } else {
+    evidence.push("No target titles configured (neutral title baseline).");
+  }
+
+  const cs = String(profile.seniority || "unknown").toLowerCase();
+  const js = String(job.inferred_seniority || "unknown").toLowerCase();
+  let senRatio = 0.72;
+  if (cs in SENIORITY_RANK && js in SENIORITY_RANK) {
+    const diff = Math.abs(SENIORITY_RANK[cs] - SENIORITY_RANK[js]);
+    senRatio = diff === 0 ? 1.0 : diff === 1 ? 0.85 : diff === 2 ? 0.6 : diff === 3 ? 0.35 : 0.1;
+    evidence.push(`Seniority: candidate ${cs} vs role ${js}.`);
+  }
+
+  const ct = String(profile.track || "any").toLowerCase();
+  const jt = String(job.inferred_track || "unknown").toLowerCase();
+  let trkRatio = 0.8;
+  if (!["any", "unknown"].includes(ct) && !["any", "unknown"].includes(jt)) {
+    if (ct === jt) trkRatio = 1.0;
+    else if ((ct === "hybrid" || jt === "hybrid") && [ct, jt].every((x) => ["hybrid", "ic", "management"].includes(x))) trkRatio = 0.85;
+    else trkRatio = 0.45;
+  }
+
+  const altitude = 0.65 * senRatio + 0.35 * trkRatio;
+  let combined = 0.7 * titleRatio + 0.3 * altitude;
+
+  if (job.min_years_required != null) {
+    let yrsRatio = 0.7;
+    if (profile.years_experience != null) {
+      const cy = Number(profile.years_experience);
+      const mr = Number(job.min_years_required);
+      if (cy >= mr) yrsRatio = job.max_years_required != null && cy > job.max_years_required + 6 ? 0.7 : 1.0;
+      else yrsRatio = mr - cy <= 1.5 ? 0.8 : mr - cy <= 3 ? 0.55 : 0.25;
+      evidence.push(`Experience: ${cy} yrs vs ${mr}+ yrs required.`);
+    }
+    combined = 0.55 * titleRatio + 0.25 * altitude + 0.2 * yrsRatio;
+  }
+
+  const score = Math.max(0, Math.min(100, Math.round(combined * 10000) / 100));
+  return { name: "title", score, weight, weighted_contribution: Math.round(score * weight * 100) / 100, evidence };
+}
+
+function scoreDomain(job, profile, weight) {
+  const evidence = [];
+  const combined = `${job.title || ""}\n${job.company || ""}\n${(job.tags || []).join(" ")}\n${job.description_text || ""}`;
+
+  let domScore = null;
+  if ((profile.domains || []).length) {
+    let weightedHits = 0;
+    const matched = [];
+    for (const pref of profile.domains) {
+      const terms = pref.keywords?.length ? pref.keywords : [pref.name];
+      let hits = 0;
+      for (const kw of terms) if (containsPhrase(combined, kw)) hits++;
+      if (hits > 0) {
+        weightedHits += hits * Number(pref.weight ?? 1.0);
+        matched.push(`${pref.name} (${hits})`);
+      }
+    }
+    domScore = 100 * (1 - Math.exp(-0.45 * weightedHits));
+    evidence.push(matched.length ? `Domain matches: ${matched.join(", ")}.` : "No configured domain keywords matched.");
+  }
+
+  let empScore = null;
+  const prefEmp = profile.preferred_employer_types || [];
+  const avoidEmp = profile.avoided_employer_types || [];
+  if (prefEmp.length || avoidEmp.length) {
+    const emp = String(job.inferred_employer_type || "unknown").toLowerCase();
+    if (avoidEmp.includes(emp)) {
+      empScore = 15;
+      evidence.push(`Avoided employer archetype: ${emp}.`);
+    } else if (prefEmp.includes(emp)) {
+      empScore = 98;
+      evidence.push(`Preferred employer archetype: ${emp}.`);
+    } else {
+      empScore = 65;
+    }
+  }
+
+  let raw = 60;
+  if (domScore != null && empScore != null) raw = 0.7 * domScore + 0.3 * empScore;
+  else if (domScore != null) raw = domScore;
+  else if (empScore != null) raw = empScore;
+  else evidence.push("No domain preferences configured (neutral baseline).");
+
+  const score = Math.max(0, Math.min(100, Math.round(raw * 100) / 100));
+  return { name: "domain", score, weight, weighted_contribution: Math.round(score * weight * 100) / 100, evidence };
+}
+
+function tokenizeNgrams(text) {
+  const uni = (String(text || "").toLowerCase().match(/[a-z0-9][a-z0-9+#.-]+/g) || []).filter(
+    (t) => !STOPWORDS.has(t)
+  );
+  const bi = [];
+  for (let i = 0; i < uni.length - 1; i++) bi.push(`${uni[i]}_${uni[i + 1]}`);
+  return [...uni, ...bi];
+}
+
+function buildCorpusIndex(jobs) {
+  const docs = jobs.map((j) =>
+    tokenizeNgrams(`${j.title || ""} ${j.department || ""} ${(j.tags || []).join(" ")} ${j.description_text || ""}`)
+  );
+  const df = new Map();
+  let totalLen = 0;
+  for (const toks of docs) {
+    totalLen += toks.length;
+    const seen = new Set(toks);
+    for (const t of seen) df.set(t, (df.get(t) || 0) + 1);
+  }
+  const n = docs.length;
+  const avgDl = n > 0 ? totalLen / n : 1;
+  const idf = (term) => (n <= 1 ? (term.includes("_") ? 1.4 : 1.0) : Math.log((n + 1) / ((df.get(term) || 0) + 1)) + 1);
+
+  return {
+    score(docIndex, queryTokens, weight) {
+      const dTokens = docs[docIndex] || [];
+      if (!queryTokens.length || !dTokens.length) {
+        return {
+          name: "similarity",
+          score: 50,
+          weight,
+          weighted_contribution: Math.round(50 * weight * 100) / 100,
+          evidence: ["Insufficient text for lexical similarity (neutral)."],
+        };
+      }
+      const qTf = new Map();
+      for (const t of queryTokens) qTf.set(t, (qTf.get(t) || 0) + 1);
+      const dTf = new Map();
+      for (const t of dTokens) dTf.set(t, (dTf.get(t) || 0) + 1);
+
+      let dot = 0;
+      let qNormSq = 0;
+      let dNormSq = 0;
+      for (const [t, c] of qTf.entries()) {
+        const w = (1 + Math.log(c)) * idf(t);
+        qNormSq += w * w;
+        if (dTf.has(t)) dot += w * ((1 + Math.log(dTf.get(t))) * idf(t));
+      }
+      for (const [t, c] of dTf.entries()) {
+        const w = (1 + Math.log(c)) * idf(t);
+        dNormSq += w * w;
+      }
+      const cosine = qNormSq > 0 && dNormSq > 0 ? Math.min(1, dot / (Math.sqrt(qNormSq) * Math.sqrt(dNormSq))) : 0;
+
+      // Normalised BM25
+      const k1 = 1.5;
+      const b = 0.75;
+      const dl = Math.max(1, dTokens.length);
+      let rawBm25 = 0;
+      let maxBm25 = 0;
+      for (const t of qTf.keys()) {
+        const iVal = idf(t);
+        maxBm25 += iVal;
+        const tf = dTf.get(t) || 0;
+        if (tf > 0) {
+          rawBm25 += (iVal * (tf * (k1 + 1))) / (tf + k1 * (1 - b + b * (dl / Math.max(1, avgDl))));
+        }
+      }
+      const bm25 = maxBm25 > 0 ? Math.min(1, rawBm25 / maxBm25) : 0;
+      const blended = Math.max(0, Math.min(1, 0.55 * cosine + 0.45 * bm25));
+      const score = Math.max(0, Math.min(100, Math.round(100 * Math.pow(blended, 0.65) * 100) / 100));
+      return {
+        name: "similarity",
+        score,
+        weight,
+        weighted_contribution: Math.round(score * weight * 100) / 100,
+        evidence: [`TF-IDF cosine=${cosine.toFixed(2)}, BM25=${bm25.toFixed(2)} (corpus=${Math.max(1, n)}).`],
+      };
+    },
+  };
+}
+
+function scoreConstraints(job, profile, weight) {
+  const prefs = profile.preferred_work_modes?.length ? profile.preferred_work_modes : ["any"];
+  const wm = String(job.work_mode || "unknown").toLowerCase();
+  let wmRatio = 0.7;
+  let wmNote = "Work mode unspecified (neutral).";
+  const disqualifications = [];
+
+  if (profile.strict_remote && (wm === "onsite" || wm === "hybrid")) {
+    wmRatio = 0;
+    wmNote = `Work mode '${wm}' violates strict_remote.`;
+    disqualifications.push(`Strict remote required, but role is ${wm}.`);
+  } else if (prefs.includes("any") || prefs.includes(wm)) {
+    wmRatio = 1.0;
+    wmNote = `Work mode '${wm}' matches preference.`;
+  } else if (wm === "hybrid" && prefs.includes("remote")) {
+    wmRatio = 0.45;
+    wmNote = "Hybrid role vs remote preference.";
+  } else if (wm !== "unknown") {
+    wmRatio = 0.2;
+    wmNote = `Work mode '${wm}' outside preferences.`;
+  }
+
+  // Location compatibility
+  let locRatio = 0.85;
+  let locNote = "No location filter set.";
+  const prefLocs = (profile.preferred_locations || []).filter(Boolean);
+  if (prefLocs.length) {
+    const locText = `${job.location || ""} ${job.title || ""}`.toLowerCase();
+    if (!String(job.location || "").trim()) {
+      locRatio = wm === "remote" ? 0.9 : 0.7;
+      locNote = "Location unspecified (neutral).";
+    } else if (/worldwide|global|anywhere/.test(locText)) {
+      locRatio = 1.0;
+      locNote = `Location '${job.location}' is globally compatible.`;
+    } else {
+      const matched = prefLocs.find((p) => {
+        const pl = p.trim().toLowerCase();
+        const aliases = REGION_SYNONYMS[pl] || [pl];
+        return aliases.some((a) => locText.includes(a));
+      });
+      if (matched) {
+        locRatio = 1.0;
+        locNote = `Location '${job.location}' matches '${matched}'.`;
+      } else {
+        locRatio = wm === "remote" ? 0.55 : 0.2;
+        locNote = `Location '${job.location}' outside preferred regions.`;
+      }
+    }
+  }
+
+  // Salary floor with FX conversion & neutral unlisted handling
+  let salRatio = 0.85;
+  let salNote = "No minimum salary floor configured.";
+  const floor = Number(profile.min_salary || 0);
+  if (floor > 0) {
+    if (job.salary_min == null && job.salary_max == null) {
+      salRatio = 0.75;
+      salNote = "Compensation not listed (neutral score applied).";
+    } else {
+      const ref = Number(job.salary_max ?? job.salary_min ?? 0);
+      const jCurr = String(job.salary_currency || profile.salary_currency || "USD").toUpperCase();
+      const pCurr = String(profile.salary_currency || "USD").toUpperCase();
+      const rFrom = CURRENCY_RATES_TO_USD[jCurr];
+      const rTo = CURRENCY_RATES_TO_USD[pCurr];
+      if (!rFrom || !rTo) {
+        salRatio = 0.75;
+        salNote = `Unmapped currency '${jCurr}' (neutral).`;
+      } else {
+        const converted = (ref * rFrom) / rTo;
+        if (converted >= floor) {
+          salRatio = 1.0;
+          salNote = `Compensation (${jCurr} ${ref.toLocaleString()}) meets floor.`;
+        } else {
+          salRatio = Math.max(0.1, Math.pow(Math.max(0, converted / floor), 1.5));
+          salNote = `Compensation (${jCurr} ${ref.toLocaleString()}) below floor (${pCurr} ${floor.toLocaleString()}).`;
+        }
+      }
+    }
+  }
+
+  const score = Math.max(0, Math.min(100, Math.round((0.4 * wmRatio + 0.3 * locRatio + 0.3 * salRatio) * 10000) / 100));
+  const fullText = `${job.title || ""}\n${job.company || ""}\n${job.location || ""}\n${job.description_text || ""}`;
+  const penalties = [];
+
+  const compLower = String(job.company || "").trim().toLowerCase();
+  for (const ec of profile.excluded_companies || []) {
+    const clean = String(ec || "").trim().toLowerCase();
+    if (clean && (compLower === clean || compLower.includes(clean))) {
+      disqualifications.push(`Excluded company matched: '${ec}'.`);
+    }
+  }
+  for (const db of profile.hard_dealbreakers || []) {
+    if (containsPhrase(fullText, db)) {
+      disqualifications.push(`Hard dealbreaker triggered: '${db}'.`);
+    }
+  }
+  for (const et of profile.excluded_titles || []) {
+    if (containsPhrase(job.title || "", et)) {
+      disqualifications.push(`Excluded title matched: '${et}'.`);
+      break;
+    }
+  }
+  for (const se of profile.soft_exclusions || []) {
+    if (containsPhrase(fullText, se)) {
+      penalties.push([15.0, `Soft exclusion: '${se}' (-15.0)`]);
+    }
+  }
+
+  return {
+    dim: {
+      name: "constraints",
+      score,
+      weight,
+      weighted_contribution: Math.round(score * weight * 100) / 100,
+      evidence: [wmNote, locNote, salNote],
+    },
+    penalties,
+    disqualifications,
+  };
+}
+
+function gradeFor(score, disqualified) {
+  if (disqualified) return "D";
+  if (score >= 80) return "A";
+  if (score >= 65) return "B";
+  if (score >= 45) return "C";
+  return "D";
+}
+
+/**
+ * Score an entire catalog of normalised jobs against a CandidateProfile deterministically.
+ */
+export function scoreCatalog(jobs, profile, taxonomy) {
+  if (!jobs?.length) return [];
+  const index = buildCorpusIndex(jobs);
+  const profileDoc = [
+    profile.headline || "",
+    profile.summary || "",
+    ...(profile.target_titles || []),
+    ...(profile.skills || []).map((s) => (typeof s === "string" ? s : s.name)),
+    ...(profile.certifications || []),
+    ...(profile.domains || []).flatMap((d) => [d.name, ...(d.keywords || [])]),
+    profile.raw_resume_text || "",
+  ].join("\n");
+  const queryTokens = tokenizeNgrams(profileDoc);
+
+  return jobs
+    .map((job, idx) => {
+      const sk = scoreSkills(job, profile, taxonomy, DEFAULT_WEIGHTS.skills);
+      const ti = scoreTitle(job, profile, taxonomy, DEFAULT_WEIGHTS.title);
+      const dm = scoreDomain(job, profile, DEFAULT_WEIGHTS.domain);
+      const sm = index.score(idx, queryTokens, DEFAULT_WEIGHTS.similarity);
+      const cn = scoreConstraints(job, profile, DEFAULT_WEIGHTS.constraints);
+
+      const dimensions = {
+        skills: sk.dim,
+        title: ti,
+        domain: dm,
+        similarity: sm,
+        constraints: cn.dim,
+      };
+
+      const weightedRaw =
+        sk.dim.score * DEFAULT_WEIGHTS.skills +
+        ti.score * DEFAULT_WEIGHTS.title +
+        dm.score * DEFAULT_WEIGHTS.domain +
+        sm.score * DEFAULT_WEIGHTS.similarity +
+        cn.dim.score * DEFAULT_WEIGHTS.constraints;
+
+      const allPenalties = [...cn.penalties, ...sk.penalties];
+      const totalPenalty = Math.min(30, allPenalties.reduce((acc, [v]) => acc + v, 0));
+      const disqualified = cn.disqualifications.length > 0;
+      let adjusted = Math.max(0, Math.min(100, weightedRaw - totalPenalty));
+      if (disqualified) adjusted = Math.min(adjusted, 25.0);
+
+      const finalScore = Math.round(adjusted * 100) / 100;
+      const grade = gradeFor(finalScore, disqualified);
+
+      const labels = { A: "Strong Fit", B: "Good Fit", C: "Partial Fit", D: "Low Fit" };
+      const summary = disqualified
+        ? `Grade D (Disqualified, capped at ${finalScore.toFixed(1)}/100): ${cn.disqualifications.join("; ")}`
+        : `Grade ${grade} (${labels[grade]}, ${finalScore.toFixed(1)}/100) — ` +
+          (sk.matchedSkills.length
+            ? `Matched ${sk.matchedSkills.slice(0, 5).map((m) => m.skill).join(", ")}.`
+            : "Review dimension breakdown for details.");
+
+      return {
+        job,
+        fitment: {
+          deterministic_score: finalScore,
+          final_score: finalScore,
+          grade,
+          disqualified,
+          disqualification_reasons: cn.disqualifications,
+          penalties_applied: allPenalties.map(([, msg]) => msg),
+          dimensions,
+          matched_skills: sk.matchedSkills,
+          missing_skills: sk.missingSkills,
+          summary,
+          llm_analysis: null,
+        },
+      };
+    })
+    .sort((a, b) => b.fitment.final_score - a.fitment.final_score);
+}

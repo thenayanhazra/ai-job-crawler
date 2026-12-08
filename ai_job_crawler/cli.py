@@ -15,6 +15,7 @@ from rich.panel import Panel
 from rich.table import Table
 
 from ai_job_crawler import __version__
+from ai_job_crawler.catalog import export_static_catalog
 from ai_job_crawler.config import AppConfig, load_config
 from ai_job_crawler.crawler.engine import CrawlEngine
 from ai_job_crawler.demo import run_demo
@@ -1609,3 +1610,52 @@ def demo_cmd(out_dir: Path) -> None:
         *(f"[cyan]{k.upper()}:[/cyan] {path}" for k, path in res.exported_files.items()),
     ]
     console.print(Panel("\n".join(artefact_lines), title="Demo Artefacts", border_style="green"))
+
+
+@main.command("catalog-export")
+@click.option(
+    "--config",
+    "config_path",
+    type=click.Path(dir_okay=False, path_type=Path),
+    default=None,
+    help="Path to crawler.yaml configuration file.",
+)
+@click.option(
+    "--db",
+    "db_path",
+    type=click.Path(dir_okay=False, path_type=Path),
+    default=None,
+    help="Override SQLite database path.",
+)
+@click.option(
+    "--out-dir",
+    type=click.Path(file_okay=False, path_type=Path),
+    default=Path("site/data"),
+    show_default=True,
+    help="Destination directory for static catalog.json and taxonomy.json.",
+)
+@click.option(
+    "--max-jobs",
+    type=int,
+    default=1500,
+    show_default=True,
+    help="Maximum active roles to include in static catalog.json.",
+)
+def catalog_export_cmd(
+    config_path: Path | None,
+    db_path: Path | None,
+    out_dir: Path,
+    max_jobs: int,
+) -> None:
+    """Export active SQLite jobs and canonical taxonomy for the static GitHub Pages GUI."""
+    cfg, cfg_dir = _load_app_config(config_path)
+    resolved_db = _resolve_db_path(db_path, cfg, cfg_dir)
+    catalog_path, taxonomy_path, count = export_static_catalog(
+        resolved_db,
+        out_dir,
+        max_jobs=max_jobs,
+    )
+    console.print(
+        f"[green]Exported static web catalog:[/green] {catalog_path} ({count} roles) "
+        f"and {taxonomy_path}."
+    )

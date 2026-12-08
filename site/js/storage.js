@@ -1,0 +1,175 @@
+/**
+ * Local browser storage (profile, triage, notes, session-scoped BYOK settings) & file exporters.
+ */
+
+const PROFILE_KEY = "ai_job_crawler_profile_v1";
+const TRIAGE_KEY = "ai_job_crawler_triage_v1";
+const LLM_SESSION_KEY = "ai_job_crawler_llm_session_v1";
+
+export function loadSavedProfile() {
+  try {
+    const raw = localStorage.getItem(PROFILE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveProfileLocal(profile) {
+  try {
+    localStorage.setItem(PROFILE_KEY, JSON.stringify(profile));
+  } catch {
+    // Ignore quota errors in restricted browsing modes
+  }
+}
+
+export function loadTriageMap() {
+  try {
+    const raw = localStorage.getItem(TRIAGE_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveTriageMap(map) {
+  try {
+    localStorage.setItem(TRIAGE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function loadLLMSettings() {
+  try {
+    const raw = sessionStorage.getItem(LLM_SESSION_KEY);
+    return raw
+      ? JSON.parse(raw)
+      : { provider: "openai", model: "gpt-4.1-mini", apiKey: "", baseUrl: "" };
+  } catch {
+    return { provider: "openai", model: "gpt-4.1-mini", apiKey: "", baseUrl: "" };
+  }
+}
+
+export function saveLLMSettings(settings) {
+  try {
+    sessionStorage.setItem(LLM_SESSION_KEY, JSON.stringify(settings));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function escapeHtml(str) {
+  return String(str ?? "").replace(/[&<>"']/g, (ch) =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]
+  );
+}
+
+export function downloadTextFile(filename, content, mimeType) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function buildCsvExport(items, triageMap) {
+  const header = [
+    "grade", "final_score", "status", "title", "company", "work_mode",
+    "location", "salary_min", "salary_max", "salary_currency", "sources",
+    "matched_skills", "missing_skills", "notes", "url",
+  ];
+  const csvCell = (val) => `"${String(val ?? "").replace(/"/g, '""')}"`;
+  const rows = [header.join(",")];
+  for (const { job, fitment } of items) {
+    const tr = triageMap[job.canonical_url] || { status: "new", notes: "" };
+    rows.push(
+      [
+        fitment.grade,
+        fitment.final_score.toFixed(1),
+        tr.status,
+        job.title,
+        job.company,
+        job.work_mode,
+        job.location,
+        job.salary_min ?? "",
+        job.salary_max ?? "",
+        job.salary_currency ?? "",
+        (job.sources || [job.source_name]).join(";"),
+        fitment.matched_skills.map((m) => m.skill).join(";"),
+        fitment.missing_skills.join(";"),
+        tr.notes,
+        job.canonical_url,
+      ]
+        .map(csvCell)
+        .join(",")
+    );
+  }
+  return rows.join("\n");
+}
+
+export function buildProfileYaml(profile) {
+  const q = (v) => JSON.stringify(String(v ?? ""));
+  const listYaml = (items, indent = "  ") =>
+    items?.length ? "\n" + items.map((x) => `${indent}- ${q(x)}`).join("\n") : " []";
+
+  const skillsYaml = profile.skills?.length
+    ? "\n" +
+      profile.skills
+        .map(
+          (s) =>
+            `  - name: ${q(s.name)}\n    proficiency: ${Number(s.proficiency ?? 1).toFixed(2)}\n    must_have: ${Boolean(s.must_have)}`
+        )
+        .join("\n")
+    : " []";
+
+  return [
+    "# Exported from AI Job Crawler Web GUI",
+    `name: ${q(profile.name || "Candidate")}`,
+    `headline: ${q(profile.headline || "")}`,
+    `seniority: ${q(profile.seniority || "unknown")}`,
+    `track: ${q(profile.track || "any")}`,
+    `years_experience: ${profile.years_experience ?? "null"}`,
+    `target_titles:${listYaml(profile.target_titles)}`,
+    `excluded_titles:${listYaml(profile.excluded_titles)}`,
+    `skills:${skillsYaml}`,
+    `certifications:${listYaml(profile.certifications)}`,
+    `preferred_work_modes:${listYaml(profile.preferred_work_modes)}`,
+    `strict_remote: ${Boolean(profile.strict_remote)}`,
+    `preferred_locations:${listYaml(profile.preferred_locations)}`,
+    `min_salary: ${profile.min_salary ?? "null"}`,
+    `salary_currency: ${q(profile.salary_currency || "USD")}`,
+    `soft_exclusions:${listYaml(profile.soft_exclusions)}`,
+    `hard_dealbreakers:${listYaml(profile.hard_dealbreakers)}`,
+    `excluded_companies:${listYaml(profile.excluded_companies)}`,
+    "",
+  ].join("\n");
+}
+
+export function buildStandaloneHtmlExport(items, profile, triageMap) {
+  const rows = items
+    .map(({ job, fitment }) => {
+      const tr = triageMap[job.canonical_url] || { status: "new", notes: "" };
+      return `<tr>
+        <td><strong>${escapeHtml(fitment.grade)}</strong> (${fitment.final_score.toFixed(1)})</td>
+        <td><a href="${escapeHtml(job.canonical_url)}" target="_blank" rel="noopener">${escapeHtml(job.title)}</a></td>
+        <td>${escapeHtml(job.company)}</td>
+        <td>${escapeHtml(job.work_mode)} · ${escapeHtml(job.location || "Unspecified")}</td>
+        <td>${escapeHtml(tr.status)}</td>
+        <td>${escapeHtml(fitment.summary)}</td>
+      </tr>`;
+    })
+    .join("");
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"/><title>AI Job Crawler Report</title>
+  <style>body{font-family:system-ui,sans-serif;max-width:1100px;margin:2rem auto;padding:0 1rem;color:#16181d}
+  table{width:100%;border-collapse:collapse;font-size:14px}th,td{border-bottom:1px solid #e3e0d6;padding:10px;text-align:left;vertical-align:top}
+  th{background:#f6f5f0}</style></head><body>
+  <h1>AI Job Crawler — Fitment Report (${escapeHtml(profile.name || "Candidate")})</h1>
+  <p>Exported ${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC · ${items.length} roles</p>
+  <table><thead><tr><th>Fit</th><th>Role</th><th>Company</th><th>Location</th><th>Status</th><th>Summary</th></tr></thead>
+  <tbody>${rows}</tbody></table></body></html>`;
+}
