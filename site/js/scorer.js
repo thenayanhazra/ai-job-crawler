@@ -552,11 +552,108 @@ function gradeFor(score, disqualified) {
   return "D";
 }
 
+export function normalizeWeights(rawWeights) {
+  const src = rawWeights || DEFAULT_WEIGHTS;
+  const w = {
+    skills: Math.max(0, Number(src.skills ?? DEFAULT_WEIGHTS.skills)),
+    title: Math.max(0, Number(src.title ?? DEFAULT_WEIGHTS.title)),
+    domain: Math.max(0, Number(src.domain ?? DEFAULT_WEIGHTS.domain)),
+    similarity: Math.max(0, Number(src.similarity ?? DEFAULT_WEIGHTS.similarity)),
+    constraints: Math.max(0, Number(src.constraints ?? DEFAULT_WEIGHTS.constraints)),
+  };
+  const total = w.skills + w.title + w.domain + w.similarity + w.constraints;
+  if (total <= 0) return { ...DEFAULT_WEIGHTS };
+  return {
+    skills: w.skills / total,
+    title: w.title / total,
+    domain: w.domain / total,
+    similarity: w.similarity / total,
+    constraints: w.constraints / total,
+  };
+}
+
+/**
+ * Normalise a user-pasted custom job description into the catalog job shape.
+ */
+export function normalizeCustomJob({ title, company, location, work_mode, salary_min, salary_max, salary_currency, url, description_text }) {
+  const cleanTitle = String(title || "Custom Role").trim() || "Custom Role";
+  const cleanCompany = String(company || "Custom Company").trim() || "Custom Company";
+  const cleanLoc = String(location || "").trim();
+  const cleanDesc = String(description_text || "").trim();
+  const combined = `${cleanTitle}\n${cleanCompany}\n${cleanLoc}\n${cleanDesc}`;
+
+  let wm = String(work_mode || "unknown").toLowerCase();
+  if (wm === "unknown" || !wm) {
+    if (/\b(?:not remote|onsite only|on-site only|in-office only)\b/i.test(combined)) wm = "onsite";
+    else if (/\bhybrid\b/i.test(combined)) wm = "hybrid";
+    else if (/\bremote\b/i.test(combined)) wm = "remote";
+    else if (/\bon-?site|in-office\b/i.test(combined)) wm = "onsite";
+    else wm = "unknown";
+  }
+
+  let seniority = "unknown";
+  if (/\b(?:ciso|cto|vp\b|vice president|head of|chief)\b/i.test(cleanTitle)) seniority = "executive";
+  else if (/\bdirector\b/i.test(cleanTitle)) seniority = "director";
+  else if (/\bmanager\b/i.test(cleanTitle)) seniority = "manager";
+  else if (/\bprincipal|distinguished|fellow\b/i.test(cleanTitle)) seniority = "principal";
+  else if (/\bstaff\b/i.test(cleanTitle)) seniority = "staff";
+  else if (/\bsenior|sr\.?|lead|architect\b/i.test(cleanTitle)) seniority = "senior";
+  else if (/\bjunior|jr\.?|entry|associate\b/i.test(cleanTitle)) seniority = "junior";
+  else if (/\bintern\b/i.test(cleanTitle)) seniority = "intern";
+
+  let track = "unknown";
+  if (/\bplayer-?coach|hands-on leader\b/i.test(combined)) track = "hybrid";
+  else if (/\badvisor|advisory|vciso|consultant\b/i.test(cleanTitle)) track = "advisory";
+  else if (/\bdirector|manager|head of|vp\b|people management\b/i.test(combined)) track = "management";
+  else if (/\bengineer|architect|researcher|scientist|developer\b/i.test(combined)) track = "ic";
+
+  let employerType = "unknown";
+  if (/\bmssp|managed soc\b/i.test(combined)) employerType = "mssp";
+  else if (/\banthropic|openai|cohere|mistral|perplexity|frontier ai|foundation model\b/i.test(combined)) employerType = "ai_lab";
+  else if (/\bcloudflare|crowdstrike|wiz\b|snyk|datadog|okta|cybersecurity platform\b/i.test(combined)) employerType = "security_vendor";
+  else if (/\bstripe|linear|vercel|figma|notion|saas|developer platform\b/i.test(combined)) employerType = "tech_saas";
+
+  const yrsMatch = cleanDesc.match(/\b(\d{1,2})\s*(?:[-–—]|to)\s*(\d{1,2})\+?\s*years?\b/i)
+    || cleanDesc.match(/\b(\d{1,2})\+?\s*years?\s+of\b/i);
+  const minYrs = yrsMatch ? parseInt(yrsMatch[1], 10) : null;
+  const maxYrs = yrsMatch && yrsMatch[2] ? parseInt(yrsMatch[2], 10) : null;
+
+  const nowIso = new Date().toISOString();
+  const safeUrl = String(url || "").trim() || `custom://jd/${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
+  return {
+    id: `custom-${Date.now()}`,
+    canonical_url: safeUrl,
+    source_name: "custom_jd",
+    source_type: "custom",
+    sources: ["custom_jd"],
+    company: cleanCompany,
+    title: cleanTitle,
+    location: cleanLoc,
+    department: "",
+    work_mode: wm,
+    inferred_seniority: seniority,
+    inferred_track: track,
+    inferred_employer_type: employerType,
+    min_years_required: minYrs,
+    max_years_required: maxYrs,
+    salary_min: salary_min ? Number(salary_min) : null,
+    salary_max: salary_max ? Number(salary_max) : null,
+    salary_currency: salary_currency || (salary_min || salary_max ? "USD" : null),
+    description_text: cleanDesc,
+    tags: ["Custom JD"],
+    posted_at: nowIso,
+    last_seen_at: nowIso,
+    is_custom: true,
+  };
+}
+
 /**
  * Score an entire catalog of normalised jobs against a CandidateProfile deterministically.
  */
-export function scoreCatalog(jobs, profile, taxonomy) {
+export function scoreCatalog(jobs, profile, taxonomy, customWeights = null) {
   if (!jobs?.length) return [];
+  const weights = normalizeWeights(customWeights);
   const index = buildCorpusIndex(jobs);
   const profileDoc = [
     profile.headline || "",
@@ -571,11 +668,11 @@ export function scoreCatalog(jobs, profile, taxonomy) {
 
   return jobs
     .map((job, idx) => {
-      const sk = scoreSkills(job, profile, taxonomy, DEFAULT_WEIGHTS.skills);
-      const ti = scoreTitle(job, profile, taxonomy, DEFAULT_WEIGHTS.title);
-      const dm = scoreDomain(job, profile, DEFAULT_WEIGHTS.domain);
-      const sm = index.score(idx, queryTokens, DEFAULT_WEIGHTS.similarity);
-      const cn = scoreConstraints(job, profile, DEFAULT_WEIGHTS.constraints);
+      const sk = scoreSkills(job, profile, taxonomy, weights.skills);
+      const ti = scoreTitle(job, profile, taxonomy, weights.title);
+      const dm = scoreDomain(job, profile, weights.domain);
+      const sm = index.score(idx, queryTokens, weights.similarity);
+      const cn = scoreConstraints(job, profile, weights.constraints);
 
       const dimensions = {
         skills: sk.dim,
@@ -586,11 +683,11 @@ export function scoreCatalog(jobs, profile, taxonomy) {
       };
 
       const weightedRaw =
-        sk.dim.score * DEFAULT_WEIGHTS.skills +
-        ti.score * DEFAULT_WEIGHTS.title +
-        dm.score * DEFAULT_WEIGHTS.domain +
-        sm.score * DEFAULT_WEIGHTS.similarity +
-        cn.dim.score * DEFAULT_WEIGHTS.constraints;
+        sk.dim.score * weights.skills +
+        ti.score * weights.title +
+        dm.score * weights.domain +
+        sm.score * weights.similarity +
+        cn.dim.score * weights.constraints;
 
       const allPenalties = [...cn.penalties, ...sk.penalties];
       const totalPenalty = Math.min(30, allPenalties.reduce((acc, [v]) => acc + v, 0));

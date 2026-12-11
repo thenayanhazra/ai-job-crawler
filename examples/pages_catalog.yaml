@@ -1,0 +1,211 @@
+# AI Job Crawler — Public GitHub Pages Live Catalog Configuration
+# 40 empirically verified public ATS boards (Greenhouse, Ashby, Lever, Workable,
+# SmartRecruiters) + public remote discovery feeds, refreshed every 12 hours.
+
+profile_path: "examples/profile.example.yaml"
+database_path: "/tmp/pages_catalog.db"
+
+crawl:
+  user_agent: "AIJobCrawler/0.2 (+https://github.com/thenayanhazra/ai-job-crawler)"
+  respect_robots: true
+  requests_per_second: 4.0
+  min_delay_seconds: 0.2
+  timeout_seconds: 20.0
+  max_retries: 2
+  max_response_bytes: 25165824       # 24 MB cap for large full-list ATS JSON payloads
+  max_concurrent_sources: 8
+  max_concurrency_per_host: 2
+  allow_local_hosts: false
+  browser_enabled: false
+
+sources:
+  # --- Frontier AI Labs & AI Infrastructure ---
+  - name: "anthropic"
+    type: "greenhouse"
+    enabled: true
+    slug: "anthropic"
+    fetch_full_list: true
+  - name: "openai"
+    type: "ashby"
+    enabled: true
+    slug: "openai"
+  - name: "cohere"
+    type: "ashby"
+    enabled: true
+    slug: "cohere"
+  - name: "perplexity"
+    type: "ashby"
+    enabled: true
+    slug: "perplexity"
+  - name: "huggingface"
+    type: "workable"
+    enabled: true
+    slug: "huggingface"
+  - name: "scaleai"
+    type: "greenhouse"
+    enabled: true
+    slug: "scaleai"
+    fetch_full_list: true
+  - name: "elevenlabs"
+    type: "ashby"
+    enabled: true
+    slug: "elevenlabs"
+  - name: "modal"
+    type: "ashby"
+    enabled: true
+    slug: "modal"
+  - name: "replit"
+    type: "ashby"
+    enabled: true
+    slug: "replit"
+
+  # --- Security, Identity & Infrastructure ---
+  - name: "cloudflare"
+    type: "greenhouse"
+    enabled: true
+    slug: "cloudflare"
+    fetch_full_list: true
+  - name: "datadog"
+    type: "greenhouse"
+    enabled: true
+    slug: "datadog"
+    fetch_full_list: true
+  - name: "okta"
+    type: "greenhouse"
+    enabled: true
+    slug: "okta"
+    fetch_full_list: true
+  - name: "elastic"
+    type: "greenhouse"
+    enabled: true
+    slug: "elastic"
+    fetch_full_list: true
+  - name: "tailscale"
+    type: "greenhouse"
+    enabled: true
+    slug: "tailscale"
+    fetch_full_list: true
+  - name: "vanta"
+    type: "ashby"
+    enabled: true
+    slug: "vanta"
+  - name: "palantir"
+    type: "lever"
+    enabled: true
+    slug: "palantir"
+    max_pages: 2
+
+  # --- Cloud, Data & Developer Platforms ---
+  - name: "databricks"
+    type: "greenhouse"
+    enabled: true
+    slug: "databricks"
+    fetch_full_list: true
+  - name: "vercel"
+    type: "greenhouse"
+    enabled: true
+    slug: "vercel"
+    fetch_full_list: true
+  - name: "gitlab"
+    type: "greenhouse"
+    enabled: true
+    slug: "gitlab"
+    fetch_full_list: true
+  - name: "grafanalabs"
+    type: "greenhouse"
+    enabled: true
+    slug: "grafanalabs"
+    fetch_full_list: true
+  - name: "supabase"
+    type: "ashby"
+    enabled: true
+    slug: "supabase"
+  - name: "posthog"
+    type: "ashby"
+    enabled: true
+    slug: "posthog"
+  - name: "linear"
+    type: "ashby"
+    enabled: true
+    slug: "linear"
+  - name: "figma"
+    type: "greenhouse"
+    enabled: true
+    slug: "figma"
+    fetch_full_list: true
+  - name: "notion"
+    type: "ashby"
+    enabled: true
+    slug: "notion"
+  - name: "airtable"
+    type: "greenhouse"
+    enabled: true
+    slug: "airtable"
+    fetch_full_list: true
+  - name: "discord"
+    type: "greenhouse"
+    enabled: true
+    slug: "discord"
+    fetch_full_list: true
+
+  # --- FinTech & Global Tech ---
+  - name: "stripe"
+    type: "greenhouse"
+    enabled: true
+    slug: "stripe"
+    fetch_full_list: true
+  - name: "ramp"
+    type: "ashby"
+    enabled: true
+    slug: "ramp"
+  - name: "brex"
+    type: "greenhouse"
+    enabled: true
+    slug: "brex"
+    fetch_full_list: true
+  - name: "monzo"
+    type: "greenhouse"
+    enabled: true
+    slug: "monzo"
+    fetch_full_list: true
+  - name: "coinbase"
+    type: "greenhouse"
+    enabled: true
+    slug: "coinbase"
+    fetch_full_list: true
+  - name: "robinhood"
+    type: "greenhouse"
+    enabled: true
+    slug: "robinhood"
+    fetch_full_list: true
+  - name: "wise"
+    type: "smartrecruiters"
+    enabled: true
+    slug: "Wise"
+    max_pages: 1
+  - name: "zoox"
+    type: "lever"
+    enabled: true
+    slug: "zoox"
+    max_pages: 1
+
+  # --- Public Remote Discovery Feeds & RSS ---
+  - name: "himalayas"
+    type: "himalayas"
+    enabled: true
+    max_pages: 2
+  - name: "jobicy"
+    type: "jobicy"
+    enabled: true
+    max_pages: 2
+  - name: "hn_who_is_hiring"
+    type: "hn_algolia"
+    enabled: true
+    max_pages: 1
+  - name: "weworkremotely"
+    type: "rss"
+    enabled: true
+    url: "https://weworkremotely.com/remote-jobs.rss"
+  - name: "remoteok"
+    type: "remoteok"
+    enabled: true

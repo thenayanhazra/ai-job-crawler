@@ -1637,15 +1637,23 @@ def demo_cmd(out_dir: Path) -> None:
 @click.option(
     "--max-jobs",
     type=int,
-    default=1500,
+    default=2500,
     show_default=True,
     help="Maximum active roles to include in static catalog.json.",
+)
+@click.option(
+    "--max-per-source",
+    type=int,
+    default=80,
+    show_default=True,
+    help="Maximum roles per source to preserve company diversity (0 = unlimited).",
 )
 def catalog_export_cmd(
     config_path: Path | None,
     db_path: Path | None,
     out_dir: Path,
     max_jobs: int,
+    max_per_source: int,
 ) -> None:
     """Export active SQLite jobs and canonical taxonomy for the static GitHub Pages GUI."""
     cfg, cfg_dir = _load_app_config(config_path)
@@ -1654,6 +1662,7 @@ def catalog_export_cmd(
         resolved_db,
         out_dir,
         max_jobs=max_jobs,
+        max_per_source=max_per_source,
     )
     console.print(
         f"[green]Exported static web catalog:[/green] {catalog_path} ({count} roles) "

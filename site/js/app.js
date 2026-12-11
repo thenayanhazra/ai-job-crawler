@@ -1,19 +1,35 @@
 import { runBrowserLLMReview } from "./llm.js";
-import { buildTaxonomyMatcher, parseUploadedFile } from "./resume_parser.js";
-import { scoreCatalog } from "./scorer.js";
 import {
+  buildTaxonomyMatcher,
+  extractProfileFromResumeText,
+  parseUploadedFile,
+} from "./resume_parser.js";
+import { normalizeCustomJob, normalizeWeights, scoreCatalog } from "./scorer.js";
+import {
+  DEFAULT_WEIGHTS,
   buildCsvExport,
   buildProfileYaml,
   buildStandaloneHtmlExport,
   downloadTextFile,
   escapeHtml,
+  loadCustomJobs,
   loadLLMSettings,
   loadSavedProfile,
+  loadSavedProfilesMap,
+  loadScoringWeights,
+  loadThemePreference,
   loadTriageMap,
+  readAndAdvanceLastVisit,
+  saveCustomJobs,
   saveLLMSettings,
   saveProfileLocal,
+  saveProfilesMap,
+  saveScoringWeights,
+  saveThemePreference,
   saveTriageMap,
 } from "./storage.js";
+
+const PAGE_SIZE = 50;
 
 const SAMPLE_PROFILES = {
   ai_security: {
@@ -163,13 +179,45 @@ const SAMPLE_PROFILES = {
   },
 };
 
+function initProfilesStore() {
+  const store = loadSavedProfilesMap();
+  const keys = Object.keys(store.profiles || {});
+  if (!keys.length) {
+    const initial = loadSavedProfile() || structuredClone(SAMPLE_PROFILES.ai_security);
+    const seeded = {
+      activeId: "default",
+      profiles: {
+        default: {
+          label: initial.name ? `${initial.name} (Default)` : "Default Profile",
+          profile: initial,
+        },
+      },
+    };
+    saveProfilesMap(seeded);
+    return seeded;
+  }
+  if (!store.profiles[store.activeId]) {
+    store.activeId = keys[0];
+  }
+  return store;
+}
+
+const initialStore = initProfilesStore();
+
 const state = {
   taxonomy: null,
   catalog: { generated_at: "", total_jobs: 0, sources: {}, jobs: [] },
-  profile: loadSavedProfile() || structuredClone(SAMPLE_PROFILES.ai_security),
+  profilesStore: initialStore,
+  profile: structuredClone(initialStore.profiles[initialStore.activeId].profile),
+  weights: loadScoringWeights(),
+  customJobs: loadCustomJobs(),
   triage: loadTriageMap(),
   llmSettings: loadLLMSettings(),
   llmCache: {},
+  theme: loadThemePreference(),
+  previousVisitAt: readAndAdvanceLastVisit(),
+  viewMode: "discover",
+  visibleCount: PAGE_SIZE,
   scored: [],
   filtered: [],
   selectedUrl: null,
@@ -178,7 +226,10 @@ const state = {
     grade: "",
     workMode: "",
     source: "",
+    postedDays: 0,
     status: "",
+    salaryOnly: false,
+    newOnly: false,
     minScore: 0,
     includeDismissed: false,
     sortBy: "score_desc",
@@ -188,12 +239,12 @@ const state = {
 const $ = (id) => document.getElementById(id);
 
 function getTriage(url) {
-  return state.triage[url] || { status: "new", notes: "" };
+  return state.triage[url] || { status: "new", notes: "", updatedAt: null };
 }
 
 function setTriage(url, patch) {
   const prev = getTriage(url);
-  state.triage[url] = { ...prev, ...patch };
+  state.triage[url] = { ...prev, ...patch, updatedAt: new Date().toISOString() };
   saveTriageMap(state.triage);
 }
 
@@ -201,6 +252,77 @@ function showParseStatus(message, kind = "ok") {
   const el = $("parseStatus");
   el.textContent = message;
   el.className = `parse-status visible ${kind}`;
+}
+
+function applyTheme(theme) {
+  const resolved = theme === "dark" ? "dark" : "light";
+  state.theme = resolved;
+  document.documentElement.setAttribute("data-theme", resolved);
+  saveThemePreference(resolved);
+  const btn = $("themeToggleBtn");
+  if (btn) {
+    btn.textContent = resolved === "dark" ? "☀ Light" : "☾ Dark";
+    btn.setAttribute("aria-pressed", String(resolved === "dark"));
+  }
+}
+
+function getJobTimestamp(job) {
+  const raw = job.posted_at || job.last_seen_at || "";
+  if (!raw) return 0;
+  const ts = Date.parse(raw);
+  return Number.isNaN(ts) ? 0 : ts;
+}
+
+function isNewSinceLastVisit(job) {
+  if (job.is_custom) return true;
+  if (!state.previousVisitAt) return false;
+  const prevMs = Date.parse(state.previousVisitAt);
+  const jobMs = getJobTimestamp(job);
+  if (Number.isNaN(prevMs) || !jobMs) return false;
+  return jobMs > prevMs;
+}
+
+function formatRelativeDate(isoStr) {
+  if (!isoStr) return "";
+  const ms = Date.parse(isoStr);
+  if (Number.isNaN(ms)) return "";
+  const diffHours = Math.max(0, (Date.now() - ms) / 3600000);
+  if (diffHours < 1) return "just now";
+  if (diffHours < 24) return `${Math.round(diffHours)}h ago`;
+  const days = Math.round(diffHours / 24);
+  if (days < 30) return `${days}d ago`;
+  return new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+function renderProfileSwitcher() {
+  const sel = $("profileSelect");
+  const entries = Object.entries(state.profilesStore.profiles);
+  sel.innerHTML = entries
+    .map(
+      ([id, item]) =>
+        `<option value="${escapeHtml(id)}" ${id === state.profilesStore.activeId ? "selected" : ""}>${escapeHtml(item.label)}</option>`
+    )
+    .join("");
+  const delBtn = $("deleteProfileBtn");
+  if (delBtn) {
+    delBtn.disabled = entries.length <= 1;
+    delBtn.style.opacity = entries.length <= 1 ? "0.45" : "1";
+  }
+}
+
+function syncWeightsFormFromState() {
+  const norm = normalizeWeights(state.weights);
+  const map = [
+    ["weightSkills", "weightSkillsPct", "skills"],
+    ["weightTitle", "weightTitlePct", "title"],
+    ["weightDomain", "weightDomainPct", "domain"],
+    ["weightSimilarity", "weightSimilarityPct", "similarity"],
+    ["weightConstraints", "weightConstraintsPct", "constraints"],
+  ];
+  for (const [sliderId, pctId, key] of map) {
+    $(sliderId).value = String(state.weights[key] ?? DEFAULT_WEIGHTS[key]);
+    $(pctId).textContent = `${Math.round(norm[key] * 100)}%`;
+  }
 }
 
 function renderTagList(containerId, items, onRemove, { isSkill = false, onToggleMustHave = null } = {}) {
@@ -279,17 +401,52 @@ function syncProfileFormFromState() {
     p.hard_dealbreakers.splice(i, 1);
     onProfileMutated();
   });
+
+  renderTagList("softExclusionsList", p.soft_exclusions || [], (i) => {
+    p.soft_exclusions.splice(i, 1);
+    onProfileMutated();
+  });
+
+  renderTagList("excludedCompaniesList", p.excluded_companies || [], (i) => {
+    p.excluded_companies.splice(i, 1);
+    onProfileMutated();
+  });
+
+  renderProfileSwitcher();
+  syncWeightsFormFromState();
+}
+
+function persistActiveProfile() {
+  saveProfileLocal(state.profile);
+  const activeEntry = state.profilesStore.profiles[state.profilesStore.activeId];
+  if (activeEntry) {
+    activeEntry.profile = structuredClone(state.profile);
+    saveProfilesMap(state.profilesStore);
+  }
 }
 
 function onProfileMutated() {
-  saveProfileLocal(state.profile);
+  persistActiveProfile();
   syncProfileFormFromState();
   recomputeAndRender();
 }
 
+function refreshSourceDropdown() {
+  const prev = $("filterSource").value;
+  const sourceSet = new Set(Object.keys(state.catalog.sources || {}));
+  if (state.customJobs.length) sourceSet.add("custom_jd");
+  const sourceNames = Array.from(sourceSet).sort();
+  $("filterSource").innerHTML =
+    `<option value="">All Sources</option>` +
+    sourceNames
+      .map((s) => `<option value="${escapeHtml(s)}" ${s === prev ? "selected" : ""}>${escapeHtml(s)}</option>`)
+      .join("");
+}
+
 function recomputeAndRender() {
   if (!state.taxonomy) return;
-  const scored = scoreCatalog(state.catalog.jobs || [], state.profile, state.taxonomy);
+  const combinedJobs = [...state.customJobs, ...(state.catalog.jobs || [])];
+  const scored = scoreCatalog(combinedJobs, state.profile, state.taxonomy, state.weights);
 
   // Merge any cached BYOK LLM reviews for this session
   for (const item of scored) {
@@ -306,9 +463,45 @@ function recomputeAndRender() {
   applyFiltersAndRender();
 }
 
-function applyFiltersAndRender() {
+function updatePipelineCount() {
+  let count = 0;
+  for (const { job } of state.scored) {
+    const st = getTriage(job.canonical_url).status;
+    if (st === "saved" || st === "applied" || st === "interviewing") count += 1;
+  }
+  $("pipelineCount").textContent = String(count);
+}
+
+function setViewMode(mode) {
+  state.viewMode = mode === "pipeline" ? "pipeline" : "discover";
+  const isPipeline = state.viewMode === "pipeline";
+
+  $("tabDiscover").classList.toggle("active", !isPipeline);
+  $("tabDiscover").setAttribute("aria-selected", String(!isPipeline));
+  $("tabPipeline").classList.toggle("active", isPipeline);
+  $("tabPipeline").setAttribute("aria-selected", String(isPipeline));
+
+  $("discoverView").hidden = isPipeline;
+  $("pipelineView").hidden = !isPipeline;
+  $("workspaceMain").classList.toggle("pipeline-mode", isPipeline);
+  $("profileRail").hidden = isPipeline;
+
+  if (isPipeline) {
+    renderPipelineBoard();
+  } else {
+    renderJobFeed();
+  }
+  renderDetailPane();
+}
+
+function applyFiltersAndRender({ resetPagination = false } = {}) {
+  if (resetPagination) state.visibleCount = PAGE_SIZE;
+
   const f = state.filters;
   const q = f.query.trim().toLowerCase();
+  const nowMs = Date.now();
+
+  updatePipelineCount();
 
   // Compute grade distribution over non-dismissed roles (unless dismissed included)
   const counts = { A: 0, B: 0, C: 0, D: 0 };
@@ -331,7 +524,7 @@ function applyFiltersAndRender() {
       const clicked = btn.dataset.grade;
       state.filters.grade = state.filters.grade === clicked ? "" : clicked;
       $("filterGrade").value = state.filters.grade;
-      applyFiltersAndRender();
+      applyFiltersAndRender({ resetPagination: true });
     });
   });
 
@@ -345,6 +538,12 @@ function applyFiltersAndRender() {
     if (f.grade && fitment.grade !== f.grade) return false;
     if (f.workMode && job.work_mode !== f.workMode) return false;
     if (f.source && !(job.sources || [job.source_name]).includes(f.source)) return false;
+    if (f.salaryOnly && job.salary_min == null && job.salary_max == null) return false;
+    if (f.newOnly && !isNewSinceLastVisit(job)) return false;
+    if (f.postedDays > 0) {
+      const ts = getJobTimestamp(job);
+      if (!ts || nowMs - ts > f.postedDays * 86400 * 1000) return false;
+    }
     if (f.minScore > 0 && fitment.final_score < f.minScore) return false;
     if (q) {
       const hay = `${job.title} ${job.company} ${job.location} ${job.description_text} ${(job.tags || []).join(" ")}`.toLowerCase();
@@ -357,11 +556,18 @@ function applyFiltersAndRender() {
     filtered.sort((a, b) => a.fitment.final_score - b.fitment.final_score);
   } else if (f.sortBy === "company_asc") {
     filtered.sort((a, b) => a.job.company.localeCompare(b.job.company));
+  } else if (f.sortBy === "newest") {
+    filtered.sort(
+      (a, b) =>
+        getJobTimestamp(b.job) - getJobTimestamp(a.job) ||
+        b.fitment.final_score - a.fitment.final_score
+    );
   } else {
     filtered.sort((a, b) => b.fitment.final_score - a.fitment.final_score);
   }
 
   state.filtered = filtered;
+
   const updatedStr = state.catalog.generated_at
     ? new Date(state.catalog.generated_at).toLocaleString(undefined, {
         dateStyle: "medium",
@@ -369,13 +575,17 @@ function applyFiltersAndRender() {
       })
     : "bundled seed";
   const srcCount = Object.keys(state.catalog.sources || {}).length;
-  $("catalogMeta").innerHTML = `Showing <strong>${filtered.length}</strong> of <strong>${state.scored.length}</strong> roles across ${srcCount} sources · Updated ${escapeHtml(updatedStr)}`;
+  const customNote = state.customJobs.length ? ` + ${state.customJobs.length} custom` : "";
+  $("catalogMeta").innerHTML = `Showing <strong>${filtered.length}</strong> of <strong>${state.scored.length}</strong> roles across ${srcCount} boards${customNote} · Updated ${escapeHtml(updatedStr)}`;
 
-  if (filtered.length && !filtered.some((x) => x.job.canonical_url === state.selectedUrl)) {
-    state.selectedUrl = filtered[0].job.canonical_url;
+  if (state.viewMode === "discover") {
+    if (filtered.length && !filtered.some((x) => x.job.canonical_url === state.selectedUrl)) {
+      state.selectedUrl = filtered[0].job.canonical_url;
+    }
+    renderJobFeed();
+  } else {
+    renderPipelineBoard();
   }
-
-  renderJobFeed();
   renderDetailPane();
 }
 
@@ -391,19 +601,24 @@ function formatSalary(job) {
 
 function renderJobFeed() {
   const el = $("jobFeed");
+  const loadMoreWrap = $("loadMoreWrap");
   if (!state.filtered.length) {
     el.innerHTML = `<div class="panel empty-state">
       <h3>No matching roles</h3>
-      <p>Try widening your filters, lowering the minimum score, or adjusting dealbreakers.</p>
+      <p>Try widening your filters, resetting posted-date limits, or adding a Custom JD.</p>
     </div>`;
+    loadMoreWrap.hidden = true;
     return;
   }
 
-  el.innerHTML = state.filtered
+  const pageItems = state.filtered.slice(0, state.visibleCount);
+  el.innerHTML = pageItems
     .map(({ job, fitment }) => {
       const tr = getTriage(job.canonical_url);
       const isSelected = job.canonical_url === state.selectedUrl;
       const sal = formatSalary(job);
+      const relDate = formatRelativeDate(job.posted_at || job.last_seen_at);
+      const showNew = isNewSinceLastVisit(job) && !job.is_custom;
       const matchedChips = fitment.matched_skills
         .slice(0, 4)
         .map((m) => `<span class="mini-chip match">${escapeHtml(m.skill)}</span>`)
@@ -416,12 +631,17 @@ function renderJobFeed() {
       return `<article class="job-card ${isSelected ? "selected" : ""}" data-url="${escapeHtml(job.canonical_url)}" tabindex="0">
         <div class="job-card-head">
           <div>
-            <h3 class="job-card-title">${escapeHtml(job.title)}</h3>
+            <h3 class="job-card-title">
+              <span>${escapeHtml(job.title)}</span>
+              ${job.is_custom ? `<span class="custom-tag">Custom</span>` : ""}
+              ${showNew ? `<span class="new-tag">New</span>` : ""}
+            </h3>
             <div class="job-card-sub">
               <strong>${escapeHtml(job.company)}</strong>
               ${job.location ? ` · ${escapeHtml(job.location)}` : ""}
               · ${escapeHtml(job.work_mode)}
               ${sal ? ` · ${escapeHtml(sal)}` : ""}
+              ${relDate ? ` · ${escapeHtml(relDate)}` : ""}
             </div>
           </div>
           <span class="score-pill score-${fitment.grade}">${fitment.grade} · ${fitment.final_score.toFixed(1)}</span>
@@ -434,6 +654,14 @@ function renderJobFeed() {
       </article>`;
     })
     .join("");
+
+  const remaining = state.filtered.length - pageItems.length;
+  if (remaining > 0) {
+    loadMoreWrap.hidden = false;
+    $("loadMoreBtn").textContent = `Load more roles (${remaining} remaining)`;
+  } else {
+    loadMoreWrap.hidden = true;
+  }
 
   el.querySelectorAll(".job-card").forEach((card) => {
     const select = () => {
@@ -451,13 +679,91 @@ function renderJobFeed() {
   });
 }
 
+function renderPipelineBoard() {
+  const board = $("kanbanBoard");
+  const columns = [
+    { key: "saved", label: "Saved", next: "applied", nextLabel: "→ Applied", prev: null },
+    { key: "applied", label: "Applied", next: "interviewing", nextLabel: "→ Interviewing", prev: "saved", prevLabel: "← Saved" },
+    { key: "interviewing", label: "Interviewing", next: null, prev: "applied", prevLabel: "← Applied" },
+  ];
+
+  const grouped = { saved: [], applied: [], interviewing: [] };
+  for (const entry of state.scored) {
+    const st = getTriage(entry.job.canonical_url).status;
+    if (grouped[st]) grouped[st].push(entry);
+  }
+
+  const totalPipeline = grouped.saved.length + grouped.applied.length + grouped.interviewing.length;
+  $("pipelineMeta").innerHTML = `Application Pipeline — <strong>${totalPipeline}</strong> tracked role${totalPipeline === 1 ? "" : "s"} (${grouped.saved.length} saved · ${grouped.applied.length} applied · ${grouped.interviewing.length} interviewing)`;
+
+  board.innerHTML = columns
+    .map((col) => {
+      const items = grouped[col.key];
+      const cardsHtml = items.length
+        ? items
+            .map(({ job, fitment }) => {
+              const tr = getTriage(job.canonical_url);
+              const isSelected = job.canonical_url === state.selectedUrl;
+              const updated = formatRelativeDate(tr.updatedAt);
+              return `<article class="kanban-card ${isSelected ? "selected" : ""}" data-url="${escapeHtml(job.canonical_url)}" tabindex="0">
+                <div class="job-card-head" style="gap:0.45rem">
+                  <div>
+                    <div style="font-weight:700;font-size:0.87rem;line-height:1.25">${escapeHtml(job.title)}</div>
+                    <div style="font-size:0.77rem;color:var(--ink-secondary);margin-top:0.15rem">
+                      <strong>${escapeHtml(job.company)}</strong>${updated ? ` · ${escapeHtml(updated)}` : ""}
+                    </div>
+                  </div>
+                  <span class="score-pill score-${fitment.grade}" style="font-size:0.72rem;padding:0.16rem 0.44rem">${fitment.grade} · ${fitment.final_score.toFixed(0)}</span>
+                </div>
+                ${tr.notes ? `<div class="kanban-note">${escapeHtml(tr.notes.slice(0, 110))}</div>` : ""}
+                <div class="kanban-actions">
+                  ${col.prev ? `<button type="button" class="btn btn-sm" data-move="${col.prev}" data-url="${escapeHtml(job.canonical_url)}">${col.prevLabel}</button>` : ""}
+                  ${col.next ? `<button type="button" class="btn btn-accent btn-sm" data-move="${col.next}" data-url="${escapeHtml(job.canonical_url)}">${col.nextLabel}</button>` : ""}
+                  <button type="button" class="btn btn-ghost btn-sm" data-move="dismissed" data-url="${escapeHtml(job.canonical_url)}">Dismiss</button>
+                </div>
+              </article>`;
+            })
+            .join("")
+        : `<div class="empty-state" style="padding:1.5rem 0.75rem"><p style="margin:0;font-size:0.8rem">No roles in ${col.label} yet.</p></div>`;
+
+      return `<div class="kanban-col" data-col="${col.key}">
+        <div class="kanban-col-head">
+          <h3>${col.label}</h3>
+          <span class="kanban-count">${items.length}</span>
+        </div>
+        <div class="kanban-cards">${cardsHtml}</div>
+      </div>`;
+    })
+    .join("");
+
+  board.querySelectorAll(".kanban-card").forEach((card) => {
+    card.addEventListener("click", (e) => {
+      if (e.target.closest("[data-move]")) return;
+      state.selectedUrl = card.dataset.url;
+      renderPipelineBoard();
+      renderDetailPane();
+    });
+  });
+
+  board.querySelectorAll("[data-move]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      setTriage(btn.dataset.url, { status: btn.dataset.move });
+      applyFiltersAndRender();
+    });
+  });
+}
+
 function renderDetailPane() {
   const pane = $("detailPane");
-  const entry = state.filtered.find((x) => x.job.canonical_url === state.selectedUrl);
+  const entry =
+    state.filtered.find((x) => x.job.canonical_url === state.selectedUrl) ||
+    state.scored.find((x) => x.job.canonical_url === state.selectedUrl);
+
   if (!entry) {
     pane.innerHTML = `<div class="empty-state">
       <h3>Select a role</h3>
-      <p>Click any role in the list to inspect its 5-dimension fitment breakdown, skill gaps, and triage controls.</p>
+      <p>Click any role in the feed or pipeline to inspect its 5-dimension fitment breakdown, skill gaps, and triage controls.</p>
     </div>`;
     return;
   }
@@ -465,7 +771,9 @@ function renderDetailPane() {
   const { job, fitment } = entry;
   const tr = getTriage(job.canonical_url);
   const sal = formatSalary(job);
+  const relDate = formatRelativeDate(job.posted_at || job.last_seen_at);
   const statuses = ["new", "saved", "applied", "interviewing", "dismissed"];
+  const hasExternalUrl = /^https?:\/\//i.test(job.canonical_url || "");
 
   const dimsHtml = Object.values(fitment.dimensions)
     .map(
@@ -482,6 +790,10 @@ function renderDetailPane() {
 
   const disqHtml = fitment.disqualification_reasons?.length
     ? `<div class="alert-box alert-danger"><strong>Disqualified:</strong> ${escapeHtml(fitment.disqualification_reasons.join("; "))}</div>`
+    : "";
+
+  const penHtml = fitment.penalties_applied?.length
+    ? `<div class="alert-box alert-danger"><strong>Penalties applied:</strong> ${escapeHtml(fitment.penalties_applied.join("; "))}</div>`
     : "";
 
   const llmHtml = fitment.llm_analysis
@@ -503,14 +815,24 @@ function renderDetailPane() {
           ${job.location ? ` · ${escapeHtml(job.location)}` : ""}
           · ${escapeHtml(job.work_mode)}
           ${sal ? ` · ${escapeHtml(sal)}` : ""}
+          ${relDate ? ` · ${escapeHtml(relDate)}` : ""}
         </div>
       </div>
       <span class="score-pill score-${fitment.grade}">${fitment.grade} · ${fitment.final_score.toFixed(1)}</span>
     </div>
 
     <div class="detail-cta">
-      <a class="btn btn-accent btn-sm" href="${escapeHtml(job.canonical_url)}" target="_blank" rel="noopener noreferrer">Apply on Company Site ↗</a>
+      ${
+        hasExternalUrl
+          ? `<a class="btn btn-accent btn-sm" href="${escapeHtml(job.canonical_url)}" target="_blank" rel="noopener noreferrer">Apply on Company Site ↗</a>`
+          : `<span class="custom-tag" style="align-self:center;padding:0.26rem 0.55rem">Custom Local JD</span>`
+      }
       <button id="runLlmBtn" type="button" class="btn btn-sm">Run AI Deep Review</button>
+      ${
+        job.is_custom
+          ? `<button id="deleteCustomJdBtn" type="button" class="btn btn-ghost btn-sm" title="Remove this custom JD">Delete JD</button>`
+          : ""
+      }
     </div>
 
     <div class="triage-bar" role="group" aria-label="Triage status">
@@ -527,6 +849,7 @@ function renderDetailPane() {
     </div>
 
     ${disqHtml}
+    ${penHtml}
     ${llmHtml}
     <div id="llmErrorBox" class="alert-box alert-danger" style="display:none"></div>
 
@@ -567,6 +890,17 @@ function renderDetailPane() {
     setTriage(job.canonical_url, { notes: e.target.value });
   });
 
+  const delCustomBtn = $("deleteCustomJdBtn");
+  if (delCustomBtn) {
+    delCustomBtn.addEventListener("click", () => {
+      state.customJobs = state.customJobs.filter((j) => j.canonical_url !== job.canonical_url);
+      saveCustomJobs(state.customJobs);
+      state.selectedUrl = null;
+      refreshSourceDropdown();
+      recomputeAndRender();
+    });
+  }
+
   $("runLlmBtn").addEventListener("click", async () => {
     const btn = $("runLlmBtn");
     const errBox = $("llmErrorBox");
@@ -593,6 +927,18 @@ function renderDetailPane() {
   });
 }
 
+function closeAllModals() {
+  ["llmModal", "customJdModal", "saveProfileModal", "shortcutsModal"].forEach((id) => {
+    $(id)?.classList.remove("open");
+  });
+}
+
+function isAnyModalOpen() {
+  return ["llmModal", "customJdModal", "saveProfileModal", "shortcutsModal"].some((id) =>
+    $(id)?.classList.contains("open")
+  );
+}
+
 function openLlmModal() {
   $("llmProvider").value = state.llmSettings.provider || "openai";
   $("llmModel").value = state.llmSettings.model || "gpt-4.1-mini";
@@ -601,11 +947,121 @@ function openLlmModal() {
   $("llmModal").classList.add("open");
 }
 
-function closeLlmModal() {
-  $("llmModal").classList.remove("open");
+function openCustomJdModal() {
+  $("customJdError").style.display = "none";
+  $("customJdModal").classList.add("open");
+  $("customJdTitle").focus();
+}
+
+function openSaveProfileModal() {
+  const defaultLabel = `${state.profile.name || "Custom"} — ${state.profile.seniority || "Profile"}`;
+  $("newProfileLabelInput").value = defaultLabel;
+  $("saveProfileModal").classList.add("open");
+  $("newProfileLabelInput").focus();
+  $("newProfileLabelInput").select();
 }
 
 function wireEvents() {
+  // Theme toggle
+  $("themeToggleBtn").addEventListener("click", () => {
+    applyTheme(state.theme === "dark" ? "light" : "dark");
+  });
+
+  // View switcher (Discover vs Pipeline)
+  $("tabDiscover").addEventListener("click", () => setViewMode("discover"));
+  $("tabPipeline").addEventListener("click", () => setViewMode("pipeline"));
+  $("backToDiscoverBtn").addEventListener("click", () => setViewMode("discover"));
+
+  // Mobile profile drawer toggle
+  $("mobileProfileToggleBtn").addEventListener("click", () => {
+    const rail = $("profileRail");
+    const collapsed = rail.classList.toggle("mobile-collapsed");
+    $("mobileProfileToggleBtn").setAttribute("aria-expanded", String(!collapsed));
+  });
+  $("mobileCustomJdBtn").addEventListener("click", openCustomJdModal);
+
+  // Multi-profile switcher
+  $("profileSelect").addEventListener("change", (e) => {
+    const id = e.target.value;
+    const target = state.profilesStore.profiles[id];
+    if (!target) return;
+    state.profilesStore.activeId = id;
+    saveProfilesMap(state.profilesStore);
+    state.profile = structuredClone(target.profile);
+    saveProfileLocal(state.profile);
+    state.selectedUrl = null;
+    state.visibleCount = PAGE_SIZE;
+    syncProfileFormFromState();
+    recomputeAndRender();
+    showParseStatus(`Switched to profile: ${target.label}`, "ok");
+  });
+
+  $("saveNewProfileBtn").addEventListener("click", openSaveProfileModal);
+  $("closeSaveProfileModalBtn").addEventListener("click", closeAllModals);
+  $("saveProfileModal").addEventListener("click", (e) => {
+    if (e.target === $("saveProfileModal")) closeAllModals();
+  });
+  $("confirmSaveProfileBtn").addEventListener("click", () => {
+    const label = $("newProfileLabelInput").value.trim();
+    if (!label) return;
+    const newId = `profile-${Date.now()}`;
+    state.profilesStore.profiles[newId] = {
+      label,
+      profile: structuredClone(state.profile),
+    };
+    state.profilesStore.activeId = newId;
+    saveProfilesMap(state.profilesStore);
+    renderProfileSwitcher();
+    closeAllModals();
+    showParseStatus(`Saved profile "${label}" locally.`, "ok");
+  });
+
+  $("deleteProfileBtn").addEventListener("click", () => {
+    const keys = Object.keys(state.profilesStore.profiles);
+    if (keys.length <= 1) return;
+    const removedLabel = state.profilesStore.profiles[state.profilesStore.activeId]?.label || "profile";
+    delete state.profilesStore.profiles[state.profilesStore.activeId];
+    const nextId = Object.keys(state.profilesStore.profiles)[0];
+    state.profilesStore.activeId = nextId;
+    saveProfilesMap(state.profilesStore);
+    state.profile = structuredClone(state.profilesStore.profiles[nextId].profile);
+    saveProfileLocal(state.profile);
+    state.selectedUrl = null;
+    syncProfileFormFromState();
+    recomputeAndRender();
+    showParseStatus(`Deleted "${removedLabel}". Active: ${state.profilesStore.profiles[nextId].label}`, "ok");
+  });
+
+  // Upload vs Paste Resume mini-tabs
+  const setResumeTab = (tab) => {
+    const isPaste = tab === "paste";
+    $("tabUploadResume").classList.toggle("active", !isPaste);
+    $("tabUploadResume").setAttribute("aria-selected", String(!isPaste));
+    $("tabPasteResume").classList.toggle("active", isPaste);
+    $("tabPasteResume").setAttribute("aria-selected", String(isPaste));
+    $("uploadResumePane").hidden = isPaste;
+    $("pasteResumePane").hidden = !isPaste;
+  };
+  $("tabUploadResume").addEventListener("click", () => setResumeTab("upload"));
+  $("tabPasteResume").addEventListener("click", () => setResumeTab("paste"));
+
+  $("parsePasteBtn").addEventListener("click", () => {
+    const text = $("pasteResumeInput").value.trim();
+    if (!text) {
+      showParseStatus("Paste your resume or LinkedIn summary text first.", "err");
+      return;
+    }
+    const parsed = extractProfileFromResumeText(text, state.taxonomy);
+    state.profile = { ...state.profile, ...parsed };
+    state.selectedUrl = null;
+    state.visibleCount = PAGE_SIZE;
+    onProfileMutated();
+    showParseStatus(
+      `Extracted ${(state.profile.skills || []).length} skills & ${(state.profile.target_titles || []).length} target titles locally from pasted text.`,
+      "ok"
+    );
+  });
+
   // Resume file upload & drag-drop
   const dropzone = $("resumeDropzone");
   const fileInput = $("resumeFileInput");
@@ -617,6 +1073,7 @@ function wireEvents() {
       const parsed = await parseUploadedFile(file, state.taxonomy);
       state.profile = { ...state.profile, ...parsed };
       state.selectedUrl = null;
+      state.visibleCount = PAGE_SIZE;
       onProfileMutated();
       showParseStatus(
         `Parsed ${file.name} locally — extracted ${(state.profile.skills || []).length} skills. Your file never left your device.`,
@@ -653,6 +1110,7 @@ function wireEvents() {
       if (!preset) return;
       state.profile = structuredClone(preset);
       state.selectedUrl = null;
+      state.visibleCount = PAGE_SIZE;
       onProfileMutated();
       showParseStatus(`Loaded sample profile: ${preset.name} (${preset.headline}).`, "ok");
     });
@@ -661,7 +1119,7 @@ function wireEvents() {
   // Profile fields
   $("profileName").addEventListener("input", (e) => {
     state.profile.name = e.target.value;
-    saveProfileLocal(state.profile);
+    persistActiveProfile();
   });
   $("profileSeniority").addEventListener("change", (e) => {
     state.profile.seniority = e.target.value;
@@ -731,35 +1189,127 @@ function wireEvents() {
   bindAdder("addDealbreakerInput", "addDealbreakerBtn", (val) => {
     state.profile.hard_dealbreakers = [...(state.profile.hard_dealbreakers || []), val];
   });
+  bindAdder("addSoftExclusionInput", "addSoftExclusionBtn", (val) => {
+    state.profile.soft_exclusions = [...(state.profile.soft_exclusions || []), val];
+  });
+  bindAdder("addExcludedCompanyInput", "addExcludedCompanyBtn", (val) => {
+    state.profile.excluded_companies = [...(state.profile.excluded_companies || []), val];
+  });
 
-  // Feed filters
+  // Live 5-dimension weight sliders
+  const weightBindings = [
+    ["weightSkills", "skills"],
+    ["weightTitle", "title"],
+    ["weightDomain", "domain"],
+    ["weightSimilarity", "similarity"],
+    ["weightConstraints", "constraints"],
+  ];
+  for (const [sliderId, key] of weightBindings) {
+    $(sliderId).addEventListener("input", (e) => {
+      state.weights[key] = Number(e.target.value);
+      saveScoringWeights(state.weights);
+      syncWeightsFormFromState();
+      recomputeAndRender();
+    });
+  }
+  $("resetWeightsBtn").addEventListener("click", () => {
+    state.weights = { ...DEFAULT_WEIGHTS };
+    saveScoringWeights(state.weights);
+    syncWeightsFormFromState();
+    recomputeAndRender();
+  });
+
+  // Feed filters & pagination
   $("searchInput").addEventListener("input", (e) => {
     state.filters.query = e.target.value;
-    applyFiltersAndRender();
+    applyFiltersAndRender({ resetPagination: true });
   });
   $("filterGrade").addEventListener("change", (e) => {
     state.filters.grade = e.target.value;
-    applyFiltersAndRender();
+    applyFiltersAndRender({ resetPagination: true });
   });
   $("filterMode").addEventListener("change", (e) => {
     state.filters.workMode = e.target.value;
-    applyFiltersAndRender();
+    applyFiltersAndRender({ resetPagination: true });
   });
   $("filterSource").addEventListener("change", (e) => {
     state.filters.source = e.target.value;
-    applyFiltersAndRender();
+    applyFiltersAndRender({ resetPagination: true });
+  });
+  $("filterPosted").addEventListener("change", (e) => {
+    state.filters.postedDays = Number(e.target.value || 0);
+    applyFiltersAndRender({ resetPagination: true });
   });
   $("filterStatus").addEventListener("change", (e) => {
     state.filters.status = e.target.value;
-    applyFiltersAndRender();
+    applyFiltersAndRender({ resetPagination: true });
   });
   $("sortSelect").addEventListener("change", (e) => {
     state.filters.sortBy = e.target.value;
-    applyFiltersAndRender();
+    applyFiltersAndRender({ resetPagination: true });
+  });
+  $("filterSalaryOnly").addEventListener("change", (e) => {
+    state.filters.salaryOnly = e.target.checked;
+    applyFiltersAndRender({ resetPagination: true });
+  });
+  $("filterNewOnly").addEventListener("change", (e) => {
+    state.filters.newOnly = e.target.checked;
+    applyFiltersAndRender({ resetPagination: true });
   });
   $("includeDismissed").addEventListener("change", (e) => {
     state.filters.includeDismissed = e.target.checked;
-    applyFiltersAndRender();
+    applyFiltersAndRender({ resetPagination: true });
+  });
+  $("loadMoreBtn").addEventListener("click", () => {
+    state.visibleCount += PAGE_SIZE;
+    renderJobFeed();
+  });
+
+  // Custom JD modal
+  $("openCustomJdBtn").addEventListener("click", openCustomJdModal);
+  $("closeCustomJdModalBtn").addEventListener("click", closeAllModals);
+  $("customJdModal").addEventListener("click", (e) => {
+    if (e.target === $("customJdModal")) closeAllModals();
+  });
+  $("submitCustomJdBtn").addEventListener("click", () => {
+    const title = $("customJdTitle").value.trim();
+    const company = $("customJdCompany").value.trim();
+    const desc = $("customJdDescription").value.trim();
+    const errEl = $("customJdError");
+    if (!title || !desc) {
+      errEl.textContent = "Please provide at least a Role Title and Job Description.";
+      errEl.style.display = "block";
+      return;
+    }
+    errEl.style.display = "none";
+
+    const job = normalizeCustomJob({
+      title,
+      company: company || "Custom Company",
+      location: $("customJdLocation").value.trim(),
+      work_mode: $("customJdWorkMode").value,
+      salary_min: $("customJdSalaryMin").value ? Number($("customJdSalaryMin").value) : null,
+      salary_max: $("customJdSalaryMax").value ? Number($("customJdSalaryMax").value) : null,
+      salary_currency: $("customJdCurrency").value,
+      url: $("customJdUrl").value.trim(),
+      description_text: desc,
+    });
+
+    state.customJobs = [job, ...state.customJobs];
+    saveCustomJobs(state.customJobs);
+    state.selectedUrl = job.canonical_url;
+
+    // Reset form fields for next paste
+    ["customJdTitle", "customJdCompany", "customJdLocation", "customJdSalaryMin", "customJdSalaryMax", "customJdUrl", "customJdDescription"].forEach(
+      (id) => ($(id).value = "")
+    );
+    $("customJdWorkMode").value = "unknown";
+
+    closeAllModals();
+    refreshSourceDropdown();
+    setViewMode("discover");
+    recomputeAndRender();
+    showParseStatus(`Scored custom role: ${job.title} at ${job.company}.`, "ok");
   });
 
   // Exports & Profile YAML download
@@ -779,9 +1329,9 @@ function wireEvents() {
 
   // BYOK LLM modal
   $("openLlmSettingsBtn").addEventListener("click", openLlmModal);
-  $("closeLlmModalBtn").addEventListener("click", closeLlmModal);
+  $("closeLlmModalBtn").addEventListener("click", closeAllModals);
   $("llmModal").addEventListener("click", (e) => {
-    if (e.target === $("llmModal")) closeLlmModal();
+    if (e.target === $("llmModal")) closeAllModals();
   });
   $("llmProvider").addEventListener("change", (e) => {
     const defaults = {
@@ -800,11 +1350,111 @@ function wireEvents() {
       baseUrl: $("llmBaseUrl").value.trim(),
     };
     saveLLMSettings(state.llmSettings);
-    closeLlmModal();
+    closeAllModals();
+  });
+
+  // Keyboard shortcuts modal
+  $("openShortcutsBtn").addEventListener("click", () => $("shortcutsModal").classList.add("open"));
+  $("closeShortcutsModalBtn").addEventListener("click", closeAllModals);
+  $("shortcutsModal").addEventListener("click", (e) => {
+    if (e.target === $("shortcutsModal")) closeAllModals();
+  });
+
+  // Global keyboard triage shortcuts
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      if (isAnyModalOpen()) {
+        e.preventDefault();
+        closeAllModals();
+      }
+      return;
+    }
+
+    const tag = (e.target?.tagName || "").toUpperCase();
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e.target?.isContentEditable) {
+      return;
+    }
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+    if (e.key === "?") {
+      e.preventDefault();
+      $("shortcutsModal").classList.toggle("open");
+      return;
+    }
+    if (isAnyModalOpen()) return;
+
+    const k = e.key.toLowerCase();
+    if (k === "d") {
+      e.preventDefault();
+      applyTheme(state.theme === "dark" ? "light" : "dark");
+      return;
+    }
+    if (e.key === "/") {
+      e.preventDefault();
+      if (state.viewMode !== "discover") setViewMode("discover");
+      $("searchInput").focus();
+      $("searchInput").select();
+      return;
+    }
+
+    if (!state.filtered.length && state.viewMode === "discover") return;
+
+    const idx = state.filtered.findIndex((x) => x.job.canonical_url === state.selectedUrl);
+
+    if (k === "j" || k === "k") {
+      e.preventDefault();
+      if (state.viewMode !== "discover") setViewMode("discover");
+      const nextIdx = k === "j"
+        ? Math.min(state.filtered.length - 1, idx < 0 ? 0 : idx + 1)
+        : Math.max(0, idx <= 0 ? 0 : idx - 1);
+      if (nextIdx >= state.visibleCount) {
+        state.visibleCount = nextIdx + PAGE_SIZE;
+      }
+      state.selectedUrl = state.filtered[nextIdx].job.canonical_url;
+      renderJobFeed();
+      renderDetailPane();
+      document.querySelector(".job-card.selected")?.scrollIntoView({ block: "nearest" });
+      return;
+    }
+
+    if (!state.selectedUrl) return;
+
+    if (k === "s") {
+      e.preventDefault();
+      setTriage(state.selectedUrl, { status: "saved" });
+      applyFiltersAndRender();
+    } else if (k === "a") {
+      e.preventDefault();
+      setTriage(state.selectedUrl, { status: "applied" });
+      applyFiltersAndRender();
+    } else if (k === "i") {
+      e.preventDefault();
+      setTriage(state.selectedUrl, { status: "interviewing" });
+      applyFiltersAndRender();
+    } else if (k === "x") {
+      e.preventDefault();
+      const nextCandidate =
+        idx >= 0 && idx + 1 < state.filtered.length
+          ? state.filtered[idx + 1].job.canonical_url
+          : idx > 0
+            ? state.filtered[idx - 1].job.canonical_url
+            : null;
+      setTriage(state.selectedUrl, { status: "dismissed" });
+      if (!state.filters.includeDismissed && state.filters.status !== "dismissed") {
+        state.selectedUrl = nextCandidate;
+      }
+      applyFiltersAndRender();
+    } else if (k === "o") {
+      if (/^https?:\/\//i.test(state.selectedUrl)) {
+        e.preventDefault();
+        window.open(state.selectedUrl, "_blank", "noopener,noreferrer");
+      }
+    }
   });
 }
 
 async function init() {
+  applyTheme(state.theme);
   wireEvents();
   try {
     const [taxRes, catRes] = await Promise.all([
@@ -818,12 +1468,7 @@ async function init() {
     state.taxonomy = buildTaxonomyMatcher(taxData);
     state.catalog = catData;
 
-    // Populate source dropdown
-    const sourceNames = Object.keys(catData.sources || {}).sort();
-    $("filterSource").innerHTML =
-      `<option value="">All Sources</option>` +
-      sourceNames.map((s) => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join("");
-
+    refreshSourceDropdown();
     syncProfileFormFromState();
     recomputeAndRender();
   } catch (err) {

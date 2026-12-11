@@ -5,7 +5,18 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>AI Job Crawler — Local Resume Fitment &amp; Job Radar</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2316181d'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-family='Georgia,serif' font-size='18' font-weight='700' fill='%23f6f5f0'%3EA%3C/text%3E%3C/svg%3E" />
-  <meta name="description" content="Zero-install job fitment engine. Upload your resume 100% locally in your browser to rank live roles across public ATS boards and remote job feeds with transparent 5-dimension scoring." />
+  <meta name="description" content="Zero-install job fitment engine. Upload or paste your resume 100% locally in your browser to rank live roles across 40+ verified ATS boards and remote job feeds with transparent 5-dimension scoring." />
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("ai_job_crawler_theme_v2");
+        var theme = saved === "dark" || saved === "light"
+          ? saved
+          : (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+        document.documentElement.setAttribute("data-theme", theme);
+      } catch (e) {}
+    })();
+  </script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Newsreader:wght@500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -14,35 +25,72 @@
 <body>
   <header class="topbar">
     <div class="topbar-inner">
-      <div class="brand">
-        <h1>AI Job Crawler</h1>
-        <span class="brand-subtitle">Transparent resume-to-role fitment</span>
+      <div class="brand-group">
+        <div class="brand">
+          <h1>AI Job Crawler</h1>
+          <span class="brand-subtitle">Transparent resume-to-role fitment</span>
+        </div>
+        <div class="view-tabs" role="tablist" aria-label="Workspace view">
+          <button id="tabDiscover" type="button" class="view-tab active" role="tab" aria-selected="true">Discover Feed</button>
+          <button id="tabPipeline" type="button" class="view-tab" role="tab" aria-selected="false">Pipeline (<span id="pipelineCount">0</span>)</button>
+        </div>
       </div>
+
       <div class="topbar-actions">
-        <span class="privacy-note" title="Your resume is parsed and scored entirely inside your browser">
-          ● 100% Local — Resume Never Uploaded
+        <span class="privacy-note" title="Your resume, custom JDs, notes, and profiles stay 100% inside your browser">
+          ● 100% Local
         </span>
+        <button id="openCustomJdBtn" type="button" class="btn btn-accent btn-sm">+ Score Custom JD</button>
         <button id="openLlmSettingsBtn" type="button" class="btn btn-sm">AI Review (BYOK)</button>
         <button id="exportCsvBtn" type="button" class="btn btn-sm">Export CSV</button>
         <button id="exportHtmlBtn" type="button" class="btn btn-sm">Export HTML</button>
+        <button id="themeToggleBtn" type="button" class="btn btn-sm" aria-label="Toggle dark mode" title="Toggle Dark / Light mode (d)">☾ Dark</button>
+        <button id="openShortcutsBtn" type="button" class="btn btn-ghost btn-sm" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)">?</button>
         <a class="btn btn-ghost btn-sm" href="https://github.com/thenayanhazra/ai-job-crawler" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
       </div>
     </div>
   </header>
 
-  <main class="workspace">
-    <!-- Left Rail: 100% Local Resume Upload & Profile Builder -->
-    <aside class="panel profile-rail" aria-label="Candidate profile builder">
+  <div class="mobile-toggle-bar">
+    <button id="mobileProfileToggleBtn" type="button" class="btn btn-sm" aria-expanded="false">☰ Profile &amp; Resume</button>
+    <button id="mobileCustomJdBtn" type="button" class="btn btn-accent btn-sm">+ Score Custom JD</button>
+  </div>
+
+  <main id="workspaceMain" class="workspace">
+    <!-- Left Rail: 100% Local Resume Upload, Multi-Profile Switcher & Scoring Controls -->
+    <aside id="profileRail" class="panel profile-rail mobile-collapsed" aria-label="Candidate profile builder">
       <div class="section-heading">
         <h2>Your Profile &amp; Resume</h2>
         <button id="exportProfileBtn" type="button" class="btn btn-ghost btn-sm" title="Download profile.yaml for CLI use">Save YAML</button>
       </div>
 
-      <div id="resumeDropzone" class="dropzone" role="button" tabindex="0" aria-label="Upload resume file">
-        <div class="dropzone-title">Drop your resume here or click to browse</div>
-        <div class="dropzone-sub">PDF, DOCX, Markdown, TXT, or JSON · Parsed locally</div>
-        <input id="resumeFileInput" type="file" accept=".pdf,.docx,.md,.markdown,.txt,.json" class="sr-only" />
+      <div class="profile-switcher" aria-label="Saved profile switcher">
+        <select id="profileSelect" class="select" aria-label="Active profile"></select>
+        <button id="saveNewProfileBtn" type="button" class="btn btn-sm" title="Save current profile as a new preset">+ Save</button>
+        <button id="deleteProfileBtn" type="button" class="btn btn-ghost btn-sm" title="Delete selected profile" aria-label="Delete profile">✕</button>
       </div>
+
+      <div class="mini-tabs" role="tablist" aria-label="Resume input method">
+        <button id="tabUploadResume" type="button" class="mini-tab active" role="tab" aria-selected="true">Upload File</button>
+        <button id="tabPasteResume" type="button" class="mini-tab" role="tab" aria-selected="false">Paste Resume / LinkedIn</button>
+      </div>
+
+      <div id="uploadResumePane">
+        <div id="resumeDropzone" class="dropzone" role="button" tabindex="0" aria-label="Upload resume file">
+          <div class="dropzone-title">Drop your resume here or click to browse</div>
+          <div class="dropzone-sub">PDF, DOCX, Markdown, TXT, or JSON · Parsed locally</div>
+          <input id="resumeFileInput" type="file" accept=".pdf,.docx,.md,.markdown,.txt,.json" class="sr-only" />
+        </div>
+      </div>
+
+      <div id="pasteResumePane" hidden>
+        <label class="sr-only" for="pasteResumeInput">Paste resume or LinkedIn text</label>
+        <textarea id="pasteResumeInput" class="textarea" rows="4" placeholder="Paste your resume, CV, or LinkedIn About &amp; Experience text here..."></textarea>
+        <div style="margin-top:0.45rem;display:flex;justify-content:flex-end">
+          <button id="parsePasteBtn" type="button" class="btn btn-primary btn-sm">Extract Profile Locally</button>
+        </div>
+      </div>
+
       <div id="parseStatus" class="parse-status" role="status" aria-live="polite"></div>
 
       <div class="sample-strip" aria-label="Quick sample profiles">
@@ -101,7 +149,7 @@
         <div>
           <label class="field-label" for="profileMinSalary">Min Salary</label>
           <div style="display:flex;gap:0.25rem">
-            <select id="profileCurrency" class="select" style="width:74px;padding:0.4rem 0.35rem">
+            <select id="profileCurrency" class="select" style="width:74px;padding:0.4rem 0.35rem" aria-label="Salary currency">
               <option value="USD">USD</option>
               <option value="GBP">GBP</option>
               <option value="EUR">EUR</option>
@@ -146,57 +194,219 @@
           <button id="addDealbreakerBtn" type="button" class="btn btn-sm">Add</button>
         </div>
       </div>
+
+      <details id="advancedGuardrailsAccordion" class="field-group accordion">
+        <summary>Soft Exclusions &amp; Excluded Companies</summary>
+        <div style="margin-top:0.65rem">
+          <label class="field-label">Soft Exclusions (−15 pts each)</label>
+          <div id="softExclusionsList" class="tag-list"></div>
+          <div class="inline-add">
+            <input id="addSoftExclusionInput" class="input" type="text" placeholder="e.g. 24/7 on-call, shift rotation..." />
+            <button id="addSoftExclusionBtn" type="button" class="btn btn-sm">Add</button>
+          </div>
+        </div>
+        <div style="margin-top:0.75rem">
+          <label class="field-label">Excluded Companies (auto-disqualify)</label>
+          <div id="excludedCompaniesList" class="tag-list"></div>
+          <div class="inline-add">
+            <input id="addExcludedCompanyInput" class="input" type="text" placeholder="e.g. Acme Staffing..." />
+            <button id="addExcludedCompanyBtn" type="button" class="btn btn-sm">Add</button>
+          </div>
+        </div>
+      </details>
+
+      <details id="weightsAccordion" class="field-group accordion">
+        <summary>Customise Scoring Weights</summary>
+        <div class="weight-row">
+          <div class="weight-row-head"><span>Skills</span><span id="weightSkillsPct" style="font-family:var(--font-mono)">35%</span></div>
+          <input id="weightSkills" class="weight-slider" type="range" min="0" max="60" step="5" value="35" aria-label="Skills weight" />
+        </div>
+        <div class="weight-row">
+          <div class="weight-row-head"><span>Title &amp; Seniority</span><span id="weightTitlePct" style="font-family:var(--font-mono)">20%</span></div>
+          <input id="weightTitle" class="weight-slider" type="range" min="0" max="60" step="5" value="20" aria-label="Title and seniority weight" />
+        </div>
+        <div class="weight-row">
+          <div class="weight-row-head"><span>Domain</span><span id="weightDomainPct" style="font-family:var(--font-mono)">15%</span></div>
+          <input id="weightDomain" class="weight-slider" type="range" min="0" max="60" step="5" value="15" aria-label="Domain weight" />
+        </div>
+        <div class="weight-row">
+          <div class="weight-row-head"><span>Resume Similarity</span><span id="weightSimilarityPct" style="font-family:var(--font-mono)">15%</span></div>
+          <input id="weightSimilarity" class="weight-slider" type="range" min="0" max="60" step="5" value="15" aria-label="Resume similarity weight" />
+        </div>
+        <div class="weight-row">
+          <div class="weight-row-head"><span>Constraints (Pay/Mode)</span><span id="weightConstraintsPct" style="font-family:var(--font-mono)">15%</span></div>
+          <input id="weightConstraints" class="weight-slider" type="range" min="0" max="60" step="5" value="15" aria-label="Constraints weight" />
+        </div>
+        <div style="margin-top:0.55rem;display:flex;justify-content:space-between;align-items:center">
+          <span style="font-size:0.74rem;color:var(--ink-muted)">Auto-normalised to 100%</span>
+          <button id="resetWeightsBtn" type="button" class="btn btn-ghost btn-sm">Reset defaults</button>
+        </div>
+      </details>
     </aside>
 
-    <!-- Centre Feed: Catalog Summary, Filters & Ranked Roles -->
-    <section class="feed-column" aria-label="Matched roles feed">
-      <div class="panel catalog-bar">
-        <div id="catalogMeta" class="catalog-meta">Loading live job catalog...</div>
-        <div id="gradePills" class="grade-pills" aria-label="Filter by grade"></div>
+    <!-- Centre Column: Discover Feed OR Application Pipeline Kanban -->
+    <section class="feed-column" aria-label="Matched roles workspace">
+      <div id="discoverView">
+        <div class="panel catalog-bar">
+          <div id="catalogMeta" class="catalog-meta">Loading live job catalog...</div>
+          <div id="gradePills" class="grade-pills" aria-label="Filter by grade"></div>
+        </div>
+
+        <div class="panel filter-bar" aria-label="Search and filter roles">
+          <div class="filter-row">
+            <input id="searchInput" class="input search-input" type="search" placeholder="Search title, company, skill, or location (press /)..." />
+            <select id="filterGrade" class="select" aria-label="Grade filter">
+              <option value="">All Grades</option>
+              <option value="A">Grade A</option>
+              <option value="B">Grade B</option>
+              <option value="C">Grade C</option>
+              <option value="D">Grade D</option>
+            </select>
+            <select id="filterMode" class="select" aria-label="Work mode filter">
+              <option value="">All Modes</option>
+              <option value="remote">Remote</option>
+              <option value="hybrid">Hybrid</option>
+              <option value="onsite">Onsite</option>
+            </select>
+            <select id="filterSource" class="select" aria-label="Source filter">
+              <option value="">All Sources</option>
+            </select>
+            <select id="filterPosted" class="select" aria-label="Posted date filter">
+              <option value="">Any Date</option>
+              <option value="1">Last 24h</option>
+              <option value="7">Last 7 days</option>
+              <option value="14">Last 14 days</option>
+              <option value="30">Last 30 days</option>
+            </select>
+          </div>
+          <div class="filter-row">
+            <select id="filterStatus" class="select" aria-label="Triage status filter">
+              <option value="">Active Status</option>
+              <option value="new">New</option>
+              <option value="saved">Saved</option>
+              <option value="applied">Applied</option>
+              <option value="interviewing">Interviewing</option>
+              <option value="dismissed">Dismissed</option>
+            </select>
+            <select id="sortSelect" class="select" aria-label="Sort roles">
+              <option value="score_desc">Best Fit First</option>
+              <option value="newest">Newest Posted First</option>
+              <option value="score_asc">Lowest Fit First</option>
+              <option value="company_asc">Company A–Z</option>
+            </select>
+            <label style="display:inline-flex;align-items:center;gap:0.3rem;font-size:0.8rem;color:var(--ink-secondary);cursor:pointer">
+              <input id="filterSalaryOnly" type="checkbox" /> Salary listed
+            </label>
+            <label style="display:inline-flex;align-items:center;gap:0.3rem;font-size:0.8rem;color:var(--ink-secondary);cursor:pointer">
+              <input id="filterNewOnly" type="checkbox" /> New since last visit
+            </label>
+            <label style="display:inline-flex;align-items:center;gap:0.3rem;font-size:0.8rem;color:var(--ink-secondary);cursor:pointer">
+              <input id="includeDismissed" type="checkbox" /> Dismissed
+            </label>
+          </div>
+        </div>
+
+        <div id="jobFeed" class="job-feed"></div>
+        <div id="loadMoreWrap" class="load-more-wrap" hidden>
+          <button id="loadMoreBtn" type="button" class="btn">Load more roles</button>
+        </div>
       </div>
 
-      <div class="panel filter-bar" aria-label="Search and filter roles">
-        <input id="searchInput" class="input search-input" type="search" placeholder="Search title, company, skill, or location..." />
-        <select id="filterGrade" class="select" aria-label="Grade filter">
-          <option value="">All Grades</option>
-          <option value="A">Grade A</option>
-          <option value="B">Grade B</option>
-          <option value="C">Grade C</option>
-          <option value="D">Grade D</option>
-        </select>
-        <select id="filterMode" class="select" aria-label="Work mode filter">
-          <option value="">All Modes</option>
-          <option value="remote">Remote</option>
-          <option value="hybrid">Hybrid</option>
-          <option value="onsite">Onsite</option>
-        </select>
-        <select id="filterSource" class="select" aria-label="Source filter">
-          <option value="">All Sources</option>
-        </select>
-        <select id="filterStatus" class="select" aria-label="Triage status filter">
-          <option value="">Active Status</option>
-          <option value="new">New</option>
-          <option value="saved">Saved</option>
-          <option value="applied">Applied</option>
-          <option value="interviewing">Interviewing</option>
-          <option value="dismissed">Dismissed</option>
-        </select>
-        <select id="sortSelect" class="select" aria-label="Sort roles">
-          <option value="score_desc">Best Fit First</option>
-          <option value="score_asc">Lowest Fit First</option>
-          <option value="company_asc">Company A–Z</option>
-        </select>
-        <label style="display:inline-flex;align-items:center;gap:0.3rem;font-size:0.8rem;color:var(--ink-secondary)">
-          <input id="includeDismissed" type="checkbox" /> Dismissed
-        </label>
+      <div id="pipelineView" hidden>
+        <div class="panel catalog-bar">
+          <div id="pipelineMeta" class="catalog-meta">Application Pipeline — track roles from Saved to Interviewing.</div>
+          <button id="backToDiscoverBtn" type="button" class="btn btn-sm">← Back to Discover</button>
+        </div>
+        <div id="kanbanBoard" class="kanban-board" aria-label="Application pipeline kanban board"></div>
       </div>
-
-      <div id="jobFeed" class="job-feed"></div>
     </section>
 
     <!-- Right Pane: Fitment Breakdown, Triage & AI Deep Review -->
     <aside id="detailPane" class="panel detail-pane" aria-label="Selected role details"></aside>
   </main>
+
+  <!-- Score Any Custom JD Modal -->
+  <div id="customJdModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="customJdModalTitle">
+    <div class="modal">
+      <h2 id="customJdModalTitle">Score Any Custom Job Description</h2>
+      <p style="margin:0 0 0.85rem 0;font-size:0.83rem;color:var(--ink-secondary)">
+        Paste a role from LinkedIn, a recruiter email, or an unlisted company site. It is scored instantly against your profile and saved locally in your browser.
+      </p>
+      <div style="display:flex;flex-direction:column;gap:0.65rem">
+        <div class="row-2">
+          <div>
+            <label class="field-label" for="customJdTitle">Role Title *</label>
+            <input id="customJdTitle" class="input" type="text" placeholder="e.g. Principal AI Security Engineer" />
+          </div>
+          <div>
+            <label class="field-label" for="customJdCompany">Company *</label>
+            <input id="customJdCompany" class="input" type="text" placeholder="e.g. DeepMind / Acme AI" />
+          </div>
+        </div>
+        <div class="row-2">
+          <div>
+            <label class="field-label" for="customJdLocation">Location</label>
+            <input id="customJdLocation" class="input" type="text" placeholder="e.g. London, UK / Remote US" />
+          </div>
+          <div>
+            <label class="field-label" for="customJdWorkMode">Work Mode</label>
+            <select id="customJdWorkMode" class="select">
+              <option value="unknown">Auto-detect from JD</option>
+              <option value="remote">Remote</option>
+              <option value="hybrid">Hybrid</option>
+              <option value="onsite">Onsite</option>
+            </select>
+          </div>
+        </div>
+        <div class="row-2">
+          <div>
+            <label class="field-label" for="customJdSalaryMin">Salary Range (optional)</label>
+            <div style="display:flex;gap:0.28rem">
+              <select id="customJdCurrency" class="select" style="width:72px;padding:0.4rem 0.3rem" aria-label="Custom JD currency">
+                <option value="USD">USD</option>
+                <option value="GBP">GBP</option>
+                <option value="EUR">EUR</option>
+                <option value="CAD">CAD</option>
+                <option value="AUD">AUD</option>
+                <option value="INR">INR</option>
+              </select>
+              <input id="customJdSalaryMin" class="input" type="number" min="0" step="5000" placeholder="Min" />
+              <input id="customJdSalaryMax" class="input" type="number" min="0" step="5000" placeholder="Max" />
+            </div>
+          </div>
+          <div>
+            <label class="field-label" for="customJdUrl">Job Link (optional)</label>
+            <input id="customJdUrl" class="input" type="url" placeholder="https://..." />
+          </div>
+        </div>
+        <div>
+          <label class="field-label" for="customJdDescription">Job Description *</label>
+          <textarea id="customJdDescription" class="textarea" rows="6" placeholder="Paste the full job description, requirements, and responsibilities here..."></textarea>
+        </div>
+        <div id="customJdError" class="alert-box alert-danger" style="display:none;margin-top:0"></div>
+      </div>
+      <div class="modal-actions">
+        <button id="closeCustomJdModalBtn" type="button" class="btn">Cancel</button>
+        <button id="submitCustomJdBtn" type="button" class="btn btn-accent">Score &amp; Add Role</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Save Named Profile Modal -->
+  <div id="saveProfileModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="saveProfileModalTitle">
+    <div class="modal" style="max-width:420px">
+      <h2 id="saveProfileModalTitle">Save Named Profile</h2>
+      <p style="margin:0 0 0.75rem 0;font-size:0.83rem;color:var(--ink-secondary)">
+        Store your current target titles, skills, weights, and guardrails locally so you can switch personas in one click.
+      </p>
+      <label class="field-label" for="newProfileLabelInput">Profile Label</label>
+      <input id="newProfileLabelInput" class="input" type="text" placeholder="e.g. Principal AI Security (UK Remote)" />
+      <div class="modal-actions">
+        <button id="closeSaveProfileModalBtn" type="button" class="btn">Cancel</button>
+        <button id="confirmSaveProfileBtn" type="button" class="btn btn-primary">Save Profile</button>
+      </div>
+    </div>
+  </div>
 
   <!-- Optional BYOK Stage 2 LLM Settings Modal -->
   <div id="llmModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="llmModalTitle">
@@ -231,6 +441,32 @@
       <div class="modal-actions">
         <button id="closeLlmModalBtn" type="button" class="btn">Cancel</button>
         <button id="saveLlmSettingsBtn" type="button" class="btn btn-primary">Save for Session</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Keyboard Shortcuts Modal -->
+  <div id="shortcutsModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="shortcutsModalTitle">
+    <div class="modal" style="max-width:440px">
+      <h2 id="shortcutsModalTitle">Keyboard Triage Shortcuts</h2>
+      <p style="margin:0;font-size:0.82rem;color:var(--ink-secondary)">
+        Navigate and triage roles rapidly without leaving the keyboard.
+      </p>
+      <div class="shortcut-grid">
+        <kbd>j</kbd><span>Next role in feed</span>
+        <kbd>k</kbd><span>Previous role in feed</span>
+        <kbd>s</kbd><span>Mark selected role as Saved</span>
+        <kbd>a</kbd><span>Mark selected role as Applied</span>
+        <kbd>i</kbd><span>Mark selected role as Interviewing</span>
+        <kbd>x</kbd><span>Dismiss selected role &amp; advance</span>
+        <kbd>/</kbd><span>Focus role search box</span>
+        <kbd>o</kbd><span>Open selected role URL in new tab</span>
+        <kbd>d</kbd><span>Toggle Dark / Light mode</span>
+        <kbd>?</kbd><span>Show or hide this shortcut legend</span>
+        <kbd>Esc</kbd><span>Close any open modal</span>
+      </div>
+      <div class="modal-actions">
+        <button id="closeShortcutsModalBtn" type="button" class="btn btn-primary">Got it</button>
       </div>
     </div>
   </div>

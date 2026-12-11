@@ -35,24 +35,10 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e .
 
-      - name: Crawl public ATS boards and remote feeds into catalog DB
+      - name: Crawl 40 verified public ATS boards and remote feeds into catalog DB
         run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          import yaml
-
-          cfg = yaml.safe_load(Path("examples/crawler.example.yaml").read_text(encoding="utf-8"))
-          cfg["crawl"]["requests_per_second"] = 4.0
-          cfg["crawl"]["min_delay_seconds"] = 0.2
-          cfg["crawl"]["max_concurrent_sources"] = 6
-          cfg["crawl"]["max_response_bytes"] = 20_971_520
-          for src in cfg.get("sources", []):
-              if src.get("type") == "greenhouse":
-                  src["fetch_full_list"] = True
-          Path("/tmp/pages_crawler.yaml").write_text(yaml.safe_dump(cfg), encoding="utf-8")
-          PY
-          timeout 180 job-crawler crawl \
-            --config /tmp/pages_crawler.yaml \
+          timeout 240 job-crawler crawl \
+            --config examples/pages_catalog.yaml \
             --db /tmp/pages_catalog.db || true
 
       - name: Export static catalog.json and taxonomy.json for GitHub Pages
@@ -60,7 +46,8 @@ jobs:
           job-crawler catalog-export \
             --db /tmp/pages_catalog.db \
             --out-dir site/data \
-            --max-jobs 1500
+            --max-jobs 2500 \
+            --max-per-source 80
 
       - name: Setup GitHub Pages
         uses: actions/configure-pages@v5

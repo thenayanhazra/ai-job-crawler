@@ -1,10 +1,24 @@
 /**
- * Local browser storage (profile, triage, notes, session-scoped BYOK settings) & file exporters.
+ * Local browser storage (multi-profile, triage + timestamps, custom JDs, scoring weights,
+ * dark-mode theme, last-visit freshness, session-scoped BYOK LLM) & file exporters.
  */
 
 const PROFILE_KEY = "ai_job_crawler_profile_v1";
+const PROFILES_STORE_KEY = "ai_job_crawler_profiles_v2";
 const TRIAGE_KEY = "ai_job_crawler_triage_v1";
+const WEIGHTS_KEY = "ai_job_crawler_weights_v2";
+const CUSTOM_JDS_KEY = "ai_job_crawler_custom_jds_v2";
+const THEME_KEY = "ai_job_crawler_theme_v2";
+const LAST_VISIT_KEY = "ai_job_crawler_last_visit_v2";
 const LLM_SESSION_KEY = "ai_job_crawler_llm_session_v1";
+
+export const DEFAULT_WEIGHTS = {
+  skills: 35,
+  title: 20,
+  domain: 15,
+  similarity: 15,
+  constraints: 15,
+};
 
 export function loadSavedProfile() {
   try {
@@ -21,6 +35,94 @@ export function saveProfileLocal(profile) {
   } catch {
     // Ignore quota errors in restricted browsing modes
   }
+}
+
+export function loadSavedProfilesMap() {
+  try {
+    const raw = localStorage.getItem(PROFILES_STORE_KEY);
+    const parsed = raw ? JSON.parse(raw) : null;
+    if (parsed && typeof parsed === "object" && parsed.profiles) {
+      return parsed;
+    }
+  } catch {
+    // Ignore corrupted storage
+  }
+  return { activeId: "default", profiles: {} };
+}
+
+export function saveProfilesMap(store) {
+  try {
+    localStorage.setItem(PROFILES_STORE_KEY, JSON.stringify(store));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function loadScoringWeights() {
+  try {
+    const raw = localStorage.getItem(WEIGHTS_KEY);
+    return raw ? { ...DEFAULT_WEIGHTS, ...JSON.parse(raw) } : { ...DEFAULT_WEIGHTS };
+  } catch {
+    return { ...DEFAULT_WEIGHTS };
+  }
+}
+
+export function saveScoringWeights(weights) {
+  try {
+    localStorage.setItem(WEIGHTS_KEY, JSON.stringify(weights));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function loadCustomJobs() {
+  try {
+    const raw = localStorage.getItem(CUSTOM_JDS_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveCustomJobs(jobs) {
+  try {
+    localStorage.setItem(CUSTOM_JDS_KEY, JSON.stringify(jobs.slice(0, 50)));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function loadThemePreference() {
+  try {
+    const saved = localStorage.getItem(THEME_KEY);
+    if (saved === "dark" || saved === "light") return saved;
+  } catch {
+    // Ignore
+  }
+  if (typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: dark)").matches) {
+    return "dark";
+  }
+  return "light";
+}
+
+export function saveThemePreference(theme) {
+  try {
+    localStorage.setItem(THEME_KEY, theme);
+  } catch {
+    // Ignore
+  }
+}
+
+export function readAndAdvanceLastVisit() {
+  let prev = null;
+  try {
+    prev = localStorage.getItem(LAST_VISIT_KEY);
+    localStorage.setItem(LAST_VISIT_KEY, new Date().toISOString());
+  } catch {
+    // Ignore
+  }
+  return prev;
 }
 
 export function loadTriageMap() {

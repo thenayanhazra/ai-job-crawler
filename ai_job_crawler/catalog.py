@@ -64,14 +64,17 @@ def export_static_catalog(
     db_path: str | Path,
     out_dir: str | Path,
     *,
-    max_jobs: int = 1500,
+    max_jobs: int = 2500,
+    max_per_source: int = 80,
     min_jobs_guard: int = 1,
 ) -> tuple[Path, Path, int]:
     """Export active SQLite jobs and canonical taxonomy to ``out_dir/{catalog,taxonomy}.json``.
 
-    If the database contains fewer than ``min_jobs_guard`` active jobs and an existing
-    ``catalog.json`` is already present in ``out_dir``, preserves the existing catalog
-    so transient upstream outages never blank out GitHub Pages.
+    Applies a balanced ``max_per_source`` cap before enforcing ``max_jobs`` so
+    high-volume boards do not crowd out smaller niche companies. If the database
+    contains fewer than ``min_jobs_guard`` active jobs and an existing
+    ``catalog.json`` is already present in ``out_dir``, preserves the existing
+    catalog so transient upstream outages never blank out GitHub Pages.
     """
     dest_dir = Path(out_dir)
     dest_dir.mkdir(parents=True, exist_ok=True)
@@ -84,7 +87,7 @@ def export_static_catalog(
     if Path(db_path).exists():
         with JobRepository(db_path) as repo:
             jobs = repo.get_all_jobs(active_only=True)
-            # Sort newest first and cap to keep static bundle fast for browser download
+            # Sort newest first and cap per source to guarantee company diversity
             jobs.sort(
                 key=lambda j: (
                     j.posted_at.timestamp() if j.posted_at else 0.0,
@@ -93,8 +96,15 @@ def export_static_catalog(
                 ),
                 reverse=True,
             )
-            for job in jobs[:max_jobs]:
+            per_primary_counts: dict[str, int] = {}
+            for job in jobs:
+                if len(entries) >= max_jobs:
+                    break
                 assert job.id is not None
+                primary_count = per_primary_counts.get(job.source_name, 0)
+                if max_per_source > 0 and primary_count >= max_per_source:
+                    continue
+                per_primary_counts[job.source_name] = primary_count + 1
                 sources = repo.get_job_sources(job.id) or [job.source_name]
                 entries.append(_job_to_catalog_entry(job, sources))
                 for src in sources:

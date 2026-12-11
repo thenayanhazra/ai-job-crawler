@@ -2,7 +2,7 @@
 
 Deterministic-first multi-source job crawler and hybrid fitment scoring engine that discovers roles across public ATS boards, remote aggregators, RSS feeds, and career pages — then ranks every opening against your resume and structured candidate profile.
 
-> **Zero-Install Web GUI (GitHub Pages):** Try it directly in your browser at **[https://thenayanhazra.github.io/ai-job-crawler/](https://thenayanhazra.github.io/ai-job-crawler/)** — drop your resume (`.pdf`, `.docx`, `.md`, `.txt`) with **100% local in-browser parsing** (your CV never leaves your device) to rank a live catalog refreshed every 12 hours via GitHub Actions, complete with 5-dimension breakdowns, local triage/notes, CSV/HTML/YAML exports, and optional BYOK AI Deep Review.
+> **Zero-Install Web GUI (GitHub Pages):** Try it directly in your browser at **[https://thenayanhazra.github.io/ai-job-crawler/](https://thenayanhazra.github.io/ai-job-crawler/)** — drop or paste your resume (`.pdf`, `.docx`, `.md`, `.txt`, LinkedIn text) with **100% local in-browser parsing** (your CV never leaves your device) to rank a live catalog across **40+ verified AI, Security, Cloud & FinTech boards** refreshed every 12 hours via GitHub Actions. Includes **OS-aware Dark Mode**, **Score Any Custom JD** scratchpad, **live 5-dimension weight sliders**, **multi-profile presets**, **Application Pipeline Kanban board** (`Saved → Applied → Interviewing`), **keyboard triage shortcuts** (`j`/`k`/`s`/`a`/`i`/`x`/`/`/`o`/`d`/`?`), freshness & salary filters, CSV/HTML/YAML exports, and optional BYOK AI Deep Review.
 
 ## Architecture
 
