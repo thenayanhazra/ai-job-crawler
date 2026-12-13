@@ -343,17 +343,18 @@ export function extractProfileFromResumeText(rawText, taxonomy) {
     }
   }
 
-  // Infer seniority & career track
+  // Infer seniority & career track (aligned with normalizer.py and scorer.js precedence)
   const topText = `${headline}\n${lines.slice(0, 12).join("\n")}`;
   let seniority = "senior";
-  if (/\b(?:ciso|cto|vp\b|vice president|head of|chief)\b/i.test(topText)) seniority = "executive";
-  else if (/\bdirector\b/i.test(topText)) seniority = "director";
-  else if (/\bprincipal|distinguished|fellow\b/i.test(topText)) seniority = "principal";
-  else if (/\bstaff\b/i.test(topText)) seniority = "staff";
-  else if (/\bmanager\b/i.test(topText)) seniority = "manager";
-  else if (/\bsenior|lead|architect\b/i.test(topText)) seniority = "senior";
-  else if (/\bjunior|entry|graduate\b/i.test(topText)) seniority = "junior";
-  else if (/\bintern\b/i.test(topText)) seniority = "intern";
+  if (/\b(?:ciso|cto|cio|ceo|chief\s+\w+\s+officer|vp\b|vice president|svp|evp|head of)\b/i.test(topText)) seniority = "executive";
+  else if (/\b(?:senior director|director|dir\.)\b/i.test(topText)) seniority = "director";
+  else if (/\b(?:engineering manager|security manager|product manager|group manager|manager)\b/i.test(topText)) seniority = "manager";
+  else if (/\b(?:principal|distinguished|fellow)\b/i.test(topText)) seniority = "principal";
+  else if (/\b(?:senior staff|staff)\b/i.test(topText)) seniority = "staff";
+  else if (/\b(?:senior|sr\.?|lead|architect)\b/i.test(topText)) seniority = "senior";
+  else if (/\b(?:intern|internship|co-op|student)\b/i.test(topText)) seniority = "intern";
+  else if (/\b(?:junior|jr\.?|entry[- ]level|associate|graduate|tier\s*1|l1)\b/i.test(topText)) seniority = "junior";
+  else if (/\b(?:mid[- ]level|intermediate|ii|iii)\b/i.test(topText)) seniority = "mid";
 
   let track = "any";
   const hasMgmt = /\b(?:director|manager|head of|vp\b|ciso|direct reports|people management)\b/i.test(topText);
@@ -421,8 +422,193 @@ export function extractProfileFromResumeText(rawText, taxonomy) {
   };
 }
 
+function stripYamlInlineComment(raw) {
+  let inSingle = false;
+  let inDouble = false;
+  let escaped = false;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (inDouble && ch === "\\") {
+      escaped = true;
+      continue;
+    }
+    if (!inSingle && ch === '"') {
+      inDouble = !inDouble;
+    } else if (!inDouble && ch === "'") {
+      inSingle = !inSingle;
+    } else if (!inSingle && !inDouble && ch === "#" && (i === 0 || /\s/.test(raw[i - 1]))) {
+      return raw.slice(0, i).trimEnd();
+    }
+  }
+  return raw.trimEnd();
+}
+
+function parseYamlScalar(raw) {
+  const s = stripYamlInlineComment(String(raw ?? "")).trim();
+  if (!s || s === "null" || s === "~") return null;
+  if (s === "true") return true;
+  if (s === "false") return false;
+  if (s === "[]") return [];
+  if (s === "{}") return {};
+  if (s.startsWith('"') && s.endsWith('"')) {
+    try {
+      return JSON.parse(s);
+    } catch {
+      return s.slice(1, -1);
+    }
+  }
+  if (s.startsWith("'") && s.endsWith("'")) {
+    return s.slice(1, -1).replace(/''/g, "'");
+  }
+  if (s.startsWith("[") && s.endsWith("]")) {
+    try {
+      return JSON.parse(s);
+    } catch {
+      const inner = s.slice(1, -1).trim();
+      return inner ? inner.split(",").map((part) => parseYamlScalar(part)) : [];
+    }
+  }
+  if (/^-?\d+(?:\.\d+)?$/.test(s)) {
+    return Number(s);
+  }
+  return s;
+}
+
 /**
- * Parse a browser File (.pdf, .docx, .md, .txt, .json) completely locally.
+ * Pure-JS indentation-aware YAML parser for exported CandidateProfile YAML files.
+ */
+export function parseProfileYaml(yamlText) {
+  const rawLines = String(yamlText || "").replace(/\r\n/g, "\n").split("\n");
+  const lines = [];
+  for (const raw of rawLines) {
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const indent = raw.length - raw.trimStart().length;
+    lines.push({ indent, raw, text: trimmed });
+  }
+
+  let idx = 0;
+
+  function consumeBlockScalar(parentIndent, style) {
+    const blockLines = [];
+    while (idx < lines.length && lines[idx].indent > parentIndent) {
+      blockLines.push(lines[idx].text);
+      idx += 1;
+    }
+    return style.startsWith(">") ? blockLines.join(" ").trim() : blockLines.join("\n").trim();
+  }
+
+  function parseBlock(minIndent) {
+    if (idx >= lines.length || lines[idx].indent < minIndent) return null;
+    if (lines[idx].text.startsWith("- ") || lines[idx].text === "-") {
+      return parseSeq(lines[idx].indent);
+    }
+    return parseMap(lines[idx].indent);
+  }
+
+  function parseMap(baseIndent) {
+    const obj = {};
+    while (idx < lines.length && lines[idx].indent === baseIndent) {
+      const { text } = lines[idx];
+      if (text.startsWith("- ") || text === "-") break;
+      const m = text.match(/^([A-Za-z0-9_-]+)\s*:(.*)$/);
+      if (!m) {
+        idx += 1;
+        continue;
+      }
+      const key = m[1];
+      const rest = stripYamlInlineComment(m[2]).trim();
+      idx += 1;
+      if (rest === "|" || rest === "|-" || rest === ">" || rest === ">-") {
+        obj[key] = consumeBlockScalar(baseIndent, rest);
+      } else if (rest === "") {
+        if (idx < lines.length && lines[idx].indent > baseIndent) {
+          obj[key] = parseBlock(lines[idx].indent);
+        } else {
+          obj[key] = null;
+        }
+      } else {
+        obj[key] = parseYamlScalar(rest);
+      }
+    }
+    return obj;
+  }
+
+  function parseSeq(baseIndent) {
+    const arr = [];
+    while (idx < lines.length && lines[idx].indent === baseIndent) {
+      const { text } = lines[idx];
+      if (!(text.startsWith("- ") || text === "-")) break;
+      const afterDash = text === "-" ? "" : text.slice(2).trim();
+      idx += 1;
+
+      if (afterDash === "|" || afterDash === "|-" || afterDash === ">" || afterDash === ">-") {
+        arr.push(consumeBlockScalar(baseIndent, afterDash));
+        continue;
+      }
+
+      const kvMatch = afterDash.match(/^([A-Za-z0-9_-]+)\s*:(.*)$/);
+      if (kvMatch) {
+        const itemObj = {};
+        const firstKey = kvMatch[1];
+        const firstRest = stripYamlInlineComment(kvMatch[2]).trim();
+        const itemIndent = baseIndent + 2;
+        if (firstRest === "") {
+          if (idx < lines.length && lines[idx].indent > itemIndent) {
+            itemObj[firstKey] = parseBlock(lines[idx].indent);
+          } else {
+            itemObj[firstKey] = null;
+          }
+        } else {
+          itemObj[firstKey] = parseYamlScalar(firstRest);
+        }
+        while (idx < lines.length && lines[idx].indent >= itemIndent) {
+          const nestedIndent = lines[idx].indent;
+          const nestedText = lines[idx].text;
+          const nm = nestedText.match(/^([A-Za-z0-9_-]+)\s*:(.*)$/);
+          if (!nm) break;
+          const nk = nm[1];
+          const nrest = stripYamlInlineComment(nm[2]).trim();
+          idx += 1;
+          if (nrest === "|" || nrest === "|-" || nrest === ">" || nrest === ">-") {
+            itemObj[nk] = consumeBlockScalar(nestedIndent, nrest);
+          } else if (nrest === "") {
+            if (idx < lines.length && lines[idx].indent > nestedIndent) {
+              itemObj[nk] = parseBlock(lines[idx].indent);
+            } else {
+              itemObj[nk] = null;
+            }
+          } else {
+            itemObj[nk] = parseYamlScalar(nrest);
+          }
+        }
+        arr.push(itemObj);
+      } else if (afterDash === "") {
+        if (idx < lines.length && lines[idx].indent > baseIndent) {
+          arr.push(parseBlock(lines[idx].indent));
+        } else {
+          arr.push(null);
+        }
+      } else {
+        arr.push(parseYamlScalar(afterDash));
+      }
+    }
+    return arr;
+  }
+
+  const parsed = parseBlock(0);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("Profile YAML must contain a top-level mapping.");
+  }
+  return parsed;
+}
+
+/**
+ * Parse a browser File (.pdf, .docx, .md, .txt, .json, .yaml, .yml) completely locally.
  */
 export async function parseUploadedFile(file, taxonomy) {
   const ext = (file.name.split(".").pop() || "").toLowerCase();
@@ -432,6 +618,9 @@ export async function parseUploadedFile(file, taxonomy) {
       throw new Error("Profile JSON must be an object.");
     }
     return parsed;
+  }
+  if (ext === "yaml" || ext === "yml") {
+    return parseProfileYaml(await file.text());
   }
   if (ext === "docx") {
     const text = await extractTextFromDocxArrayBuffer(await file.arrayBuffer());
@@ -445,5 +634,7 @@ export async function parseUploadedFile(file, taxonomy) {
     const text = await file.text();
     return extractProfileFromResumeText(text, taxonomy);
   }
-  throw new Error(`Unsupported file format '.${ext}'. Upload .pdf, .docx, .md, .txt, or .json.`);
+  throw new Error(
+    `Unsupported file format '.${ext}'. Upload .pdf, .docx, .md, .txt, .json, .yaml, or .yml.`
+  );
 }

@@ -9,7 +9,7 @@
 | # | Grade | Score | Role | Company | Mode | Location | Status |
 |---|:---:|---:|---|---|---|---|---|
 {% for item in items -%}
-| {{ item.job.id or loop.index }} | {{ item.fitment.grade.value if item.fitment else '—' }} | {{ '%.1f'|format(item.fitment.final_score) if item.fitment else '—' }} | [{{ item.job.title }}]({{ item.job.canonical_url }}) | {{ item.job.company }} | {{ item.job.work_mode.value }} | {{ item.job.location or '—' }} | {{ item.status.value }} |
+| {{ item.job.id or loop.index }} | {{ item.fitment.grade.value if item.fitment else '—' }} | {{ '%.1f'|format(item.fitment.final_score) if item.fitment else '—' }} | {% if item.job.canonical_url and item.job.canonical_url.lower().startswith(('http://', 'https://')) %}[{{ item.job.title|md_escape }}]({{ item.job.canonical_url|md_escape }}){% else %}{{ item.job.title|md_escape }}{% endif %} | {{ item.job.company|md_escape }} | {{ item.job.work_mode.value }} | {{ (item.job.location or '—')|md_escape }} | {{ item.status.value }} |
 {% endfor %}
 
 ## Detailed Breakdown

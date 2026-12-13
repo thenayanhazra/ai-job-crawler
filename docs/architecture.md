@@ -26,7 +26,7 @@ $$\text{raw\_score} = \sum_{d} w_d \cdot S_d$$
 - **Domain & Employer Archetype (`0.15`)**: Profile-driven keyword saturation curve $100 \cdot (1 - e^{-0.45 \cdot h})$ blended `70/30` with preferred/avoided employer archetype matching.
 - **Lexical Similarity (`0.15`)**: Pure-Python unigram+bigram sublinear TF-IDF cosine (`55%`) + normalised BM25 (`45%`), calibrated via $100 \cdot s^{0.65}$ with single-job cold-start IDF fallback.
 - **Practical Constraints (`0.15`)**: Work mode (`40%`), location/region (`30%`), and FX-converted salary floor (`30%`; explicitly neutral `0.75` when unlisted).
-- **Penalties & Disqualification**: Soft exclusions and excluded titles subtract `-15` each (total soft penalty capped at `-30`). Hard dealbreakers, excluded companies, or `strict_remote` violations set `disqualified=True`, cap `final_score <= 25.0`, and force Grade `D`.
+- **Penalties & Disqualification**: Soft exclusions subtract `-15` each (total soft penalty capped at `-30`). Hard dealbreakers, `excluded_titles`, `excluded_companies`, or `strict_remote` violations set `disqualified=True`, cap `final_score <= 25.0`, and force Grade `D`.
 - **Stage 2 LLM Blending**: When enabled on Top-K matches, `final_score = w * deterministic_score + (1 - w) * clamp(llm_score, 0, 100)` (default `w = 0.70`), preserving disqualification caps and falling back cleanly to Stage 1 on any missing API key or error.
 
 ## 3. Authoring a New Source Adapter
@@ -43,3 +43,15 @@ class CustomAdapter:
 ```
 
 Register the adapter in `ADAPTER_REGISTRY` inside `ai_job_crawler/crawler/adapters/__init__.py` and add its type literal to `SourceType` in `ai_job_crawler/config.py`. All network requests must go through `PoliteHttpClient` (or `PlaywrightBrowserClient`) so `robots.txt`, SSRF rules, response caps, and anti-bot circuit breakers are enforced uniformly.
+
+## 4. Scheduled GitHub Actions Workflow
+
+The repository includes an opt-in workflow at [`.github/workflows/scheduled-crawl.yml`](../.github/workflows/scheduled-crawl.yml) for private scheduled crawls and digest delivery:
+
+1. **Configure repository secrets** under **Settings → Secrets and variables → Actions**:
+   - `CRAWLER_PROFILE_YAML`: your private `profile.yaml` contents (never committed to git).
+   - `CRAWLER_CONFIG_YAML` *(optional)*: custom `crawler.yaml` (defaults to `examples/crawler.example.yaml`).
+   - `SLACK_WEBHOOK_URL` / `DISCORD_WEBHOOK_URL` *(optional)*: webhook destination for Grade A/B alerts.
+   - `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, or `GEMINI_API_KEY` *(optional)*: credentials if Stage 2 LLM re-ranking is enabled.
+2. **Test manually** via **Actions → Scheduled Job Crawl → Run workflow** (`workflow_dispatch`), toggling `enable_llm` and `send_notifications` as desired. HTML, Markdown, and JSON reports are uploaded as 14-day workflow artefacts.
+3. **Enable weekday automation** by uncommenting the `schedule:` cron trigger (`0 7 * * 1-5`) in `.github/workflows/scheduled-crawl.yml`.

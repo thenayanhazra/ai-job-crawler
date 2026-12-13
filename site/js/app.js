@@ -426,6 +426,7 @@ function persistActiveProfile() {
 }
 
 function onProfileMutated() {
+  state.llmCache = {};
   persistActiveProfile();
   syncProfileFormFromState();
   recomputeAndRender();
@@ -737,11 +738,21 @@ function renderPipelineBoard() {
     .join("");
 
   board.querySelectorAll(".kanban-card").forEach((card) => {
-    card.addEventListener("click", (e) => {
-      if (e.target.closest("[data-move]")) return;
+    const select = () => {
       state.selectedUrl = card.dataset.url;
       renderPipelineBoard();
       renderDetailPane();
+    };
+    card.addEventListener("click", (e) => {
+      if (e.target.closest("[data-move]")) return;
+      select();
+    });
+    card.addEventListener("keydown", (e) => {
+      if (e.target.closest("[data-move]")) return;
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        select();
+      }
     });
   });
 
@@ -989,6 +1000,7 @@ function wireEvents() {
     saveProfilesMap(state.profilesStore);
     state.profile = structuredClone(target.profile);
     saveProfileLocal(state.profile);
+    state.llmCache = {};
     state.selectedUrl = null;
     state.visibleCount = PAGE_SIZE;
     syncProfileFormFromState();
@@ -1026,6 +1038,7 @@ function wireEvents() {
     saveProfilesMap(state.profilesStore);
     state.profile = structuredClone(state.profilesStore.profiles[nextId].profile);
     saveProfileLocal(state.profile);
+    state.llmCache = {};
     state.selectedUrl = null;
     syncProfileFormFromState();
     recomputeAndRender();
@@ -1053,6 +1066,7 @@ function wireEvents() {
     }
     const parsed = extractProfileFromResumeText(text, state.taxonomy);
     state.profile = { ...state.profile, ...parsed };
+    state.llmCache = {};
     state.selectedUrl = null;
     state.visibleCount = PAGE_SIZE;
     onProfileMutated();
@@ -1072,6 +1086,7 @@ function wireEvents() {
     try {
       const parsed = await parseUploadedFile(file, state.taxonomy);
       state.profile = { ...state.profile, ...parsed };
+      state.llmCache = {};
       state.selectedUrl = null;
       state.visibleCount = PAGE_SIZE;
       onProfileMutated();
@@ -1109,6 +1124,7 @@ function wireEvents() {
       const preset = SAMPLE_PROFILES[btn.dataset.sample];
       if (!preset) return;
       state.profile = structuredClone(preset);
+      state.llmCache = {};
       state.selectedUrl = null;
       state.visibleCount = PAGE_SIZE;
       onProfileMutated();
@@ -1207,6 +1223,7 @@ function wireEvents() {
   for (const [sliderId, key] of weightBindings) {
     $(sliderId).addEventListener("input", (e) => {
       state.weights[key] = Number(e.target.value);
+      state.llmCache = {};
       saveScoringWeights(state.weights);
       syncWeightsFormFromState();
       recomputeAndRender();
@@ -1214,6 +1231,7 @@ function wireEvents() {
   }
   $("resetWeightsBtn").addEventListener("click", () => {
     state.weights = { ...DEFAULT_WEIGHTS };
+    state.llmCache = {};
     saveScoringWeights(state.weights);
     syncWeightsFormFromState();
     recomputeAndRender();
@@ -1295,6 +1313,18 @@ function wireEvents() {
       description_text: desc,
     });
 
+    // Avoid duplicate canonical_url collisions against existing custom JDs or live catalog entries
+    const existingUrls = new Set([
+      ...state.customJobs.map((j) => j.canonical_url),
+      ...(state.catalog.jobs || []).map((j) => j.canonical_url),
+    ]);
+    if (existingUrls.has(job.canonical_url)) {
+      const suffix = `custom-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      job.canonical_url = /^https?:\/\//i.test(job.canonical_url)
+        ? `${job.canonical_url.split("#")[0]}#${suffix}`
+        : `custom://jd/${suffix}`;
+    }
+
     state.customJobs = [job, ...state.customJobs];
     saveCustomJobs(state.customJobs);
     state.selectedUrl = job.canonical_url;
@@ -1337,7 +1367,7 @@ function wireEvents() {
     const defaults = {
       openai: "gpt-4.1-mini",
       gemini: "gemini-2.5-flash",
-      anthropic: "claude-sonnet-4-5",
+      anthropic: "claude-sonnet-5-5",
       ollama: "llama3.1",
     };
     $("llmModel").value = defaults[e.target.value] || "gpt-4.1-mini";
@@ -1397,13 +1427,11 @@ function wireEvents() {
       return;
     }
 
-    if (!state.filtered.length && state.viewMode === "discover") return;
-
-    const idx = state.filtered.findIndex((x) => x.job.canonical_url === state.selectedUrl);
-
     if (k === "j" || k === "k") {
+      if (!state.filtered.length) return;
       e.preventDefault();
       if (state.viewMode !== "discover") setViewMode("discover");
+      const idx = state.filtered.findIndex((x) => x.job.canonical_url === state.selectedUrl);
       const nextIdx = k === "j"
         ? Math.min(state.filtered.length - 1, idx < 0 ? 0 : idx + 1)
         : Math.max(0, idx <= 0 ? 0 : idx - 1);
@@ -1416,6 +1444,8 @@ function wireEvents() {
       document.querySelector(".job-card.selected")?.scrollIntoView({ block: "nearest" });
       return;
     }
+
+    const idx = state.filtered.findIndex((x) => x.job.canonical_url === state.selectedUrl);
 
     if (!state.selectedUrl) return;
 

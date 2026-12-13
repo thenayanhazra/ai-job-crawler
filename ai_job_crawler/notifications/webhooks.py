@@ -31,6 +31,14 @@ class NotificationResult:
     notified_job_ids: list[int] = field(default_factory=list)
 
 
+def _escape_slack_mrkdwn(text: str, *, escape_pipe: bool = False) -> str:
+    """Escape Slack mrkdwn control characters (&, <, >, and optionally |)."""
+    escaped = str(text or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    if escape_pipe:
+        escaped = escaped.replace("|", "&#124;")
+    return escaped
+
+
 def build_slack_payload(items: list[JobWithFitment]) -> dict[str, Any]:
     """Build a Slack Block Kit message payload for high-fit matched roles."""
     blocks: list[dict[str, Any]] = [
@@ -47,13 +55,22 @@ def build_slack_payload(items: list[JobWithFitment]) -> dict[str, Any]:
         grade = fit.grade.value if fit else "—"
         score = f"{fit.final_score:.1f}" if fit else "—"
         skills = ", ".join(m.skill for m in fit.matched_skills[:5]) if fit else ""
+        safe_title = _escape_slack_mrkdwn(item.job.title, escape_pipe=True)
+        safe_company = _escape_slack_mrkdwn(item.job.company)
+        safe_location = _escape_slack_mrkdwn(item.job.location)
+        raw_url = (item.job.canonical_url or "").strip()
+        if raw_url.lower().startswith(("http://", "https://")):
+            safe_url = _escape_slack_mrkdwn(raw_url, escape_pipe=True)
+            title_part = f"*<{safe_url}|{safe_title}>*"
+        else:
+            title_part = f"*{safe_title}*"
         text = (
-            f"*<{item.job.canonical_url}|{item.job.title}>* — *{item.job.company}*\n"
+            f"{title_part} — *{safe_company}*\n"
             f"Grade `{grade}` ({score}/100) · {item.job.work_mode.value.title()}"
-            f"{f' · {item.job.location}' if item.job.location else ''}"
+            f"{f' · {safe_location}' if safe_location else ''}"
         )
         if skills:
-            text += f"\nMatched: _{skills}_"
+            text += f"\nMatched: _{_escape_slack_mrkdwn(skills)}_"
         blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": text}})
 
     return {

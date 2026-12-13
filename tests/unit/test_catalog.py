@@ -113,4 +113,4 @@ def test_pages_catalog_yaml_validates_cleanly() -> None:
     enabled = [s for s in cfg.sources if s.enabled]
     assert len(enabled) >= 35
     source_types = {s.type for s in enabled}
-    assert {"greenhouse", "ashby", "workable", "lever", "smartrecruiters"}.issubset(source_types)
+    assert {"greenhouse", "ashby", "workable", "lever"}.issubset(source_types)

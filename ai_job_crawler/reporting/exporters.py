@@ -18,13 +18,32 @@ ExportFormat = Literal["html", "md", "markdown", "json", "csv"]
 _TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
 
 
+_CSV_FORMULA_PREFIXES: tuple[str, ...] = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _neutralise_csv_cell(value: object) -> str:
+    """Prefix leading spreadsheet formula trigger characters with a single quote."""
+    text = "" if value is None else str(value)
+    if text and text.startswith(_CSV_FORMULA_PREFIXES):
+        return f"'{text}"
+    return text
+
+
+def _escape_markdown_cell(value: object) -> str:
+    """Escape pipes and closing brackets so Markdown tables and links cannot break."""
+    text = "" if value is None else str(value)
+    return " ".join(text.splitlines()).replace("|", "\\|").replace("]", "\\]")
+
+
 def _jinja_env(*, autoescape_html: bool) -> Environment:
-    return Environment(
+    env = Environment(
         loader=FileSystemLoader(str(_TEMPLATES_DIR)),
         autoescape=select_autoescape(["html", "xml", "j2"]) if autoescape_html else False,
         trim_blocks=True,
         lstrip_blocks=True,
     )
+    env.filters["md_escape"] = _escape_markdown_cell
+    return env
 
 
 def _grade_counts(items: list[JobWithFitment]) -> dict[str, int]:
@@ -119,28 +138,27 @@ def render_csv(items: list[JobWithFitment]) -> str:
     writer.writeheader()
     for item in items:
         fit = item.fitment
-        writer.writerow(
-            {
-                "id": item.job.id or "",
-                "grade": fit.grade.value if fit else "",
-                "final_score": f"{fit.final_score:.2f}" if fit else "",
-                "deterministic_score": f"{fit.deterministic_score:.2f}" if fit else "",
-                "disqualified": str(fit.disqualified) if fit else "",
-                "status": item.status.value,
-                "title": item.job.title,
-                "company": item.job.company,
-                "work_mode": item.job.work_mode.value,
-                "location": item.job.location,
-                "salary_min": item.job.salary_min if item.job.salary_min is not None else "",
-                "salary_max": item.job.salary_max if item.job.salary_max is not None else "",
-                "salary_currency": item.job.salary_currency or "",
-                "sources": ";".join(item.sources),
-                "matched_skills": ";".join(m.skill for m in fit.matched_skills) if fit else "",
-                "missing_skills": ";".join(fit.missing_skills) if fit else "",
-                "notes": item.notes,
-                "url": item.job.canonical_url,
-            }
-        )
+        row = {
+            "id": item.job.id or "",
+            "grade": fit.grade.value if fit else "",
+            "final_score": f"{fit.final_score:.2f}" if fit else "",
+            "deterministic_score": f"{fit.deterministic_score:.2f}" if fit else "",
+            "disqualified": str(fit.disqualified) if fit else "",
+            "status": item.status.value,
+            "title": item.job.title,
+            "company": item.job.company,
+            "work_mode": item.job.work_mode.value,
+            "location": item.job.location,
+            "salary_min": item.job.salary_min if item.job.salary_min is not None else "",
+            "salary_max": item.job.salary_max if item.job.salary_max is not None else "",
+            "salary_currency": item.job.salary_currency or "",
+            "sources": ";".join(item.sources),
+            "matched_skills": ";".join(m.skill for m in fit.matched_skills) if fit else "",
+            "missing_skills": ";".join(fit.missing_skills) if fit else "",
+            "notes": item.notes,
+            "url": item.job.canonical_url,
+        }
+        writer.writerow({k: _neutralise_csv_cell(v) for k, v in row.items()})
     return buf.getvalue()
 
 

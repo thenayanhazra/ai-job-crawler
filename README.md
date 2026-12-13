@@ -1,8 +1,12 @@
 # AI Job Crawler
 
+[![CI](https://github.com/thenayanhazra/ai-job-crawler/actions/workflows/ci.yml/badge.svg)](https://github.com/thenayanhazra/ai-job-crawler/actions/workflows/ci.yml)
+[![GitHub Pages](https://github.com/thenayanhazra/ai-job-crawler/actions/workflows/pages.yml/badge.svg)](https://thenayanhazra.github.io/ai-job-crawler/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 Deterministic-first multi-source job crawler and hybrid fitment scoring engine that discovers roles across public ATS boards, remote aggregators, RSS feeds, and career pages — then ranks every opening against your resume and structured candidate profile.
 
-> **Zero-Install Web GUI (GitHub Pages):** Try it directly in your browser at **[https://thenayanhazra.github.io/ai-job-crawler/](https://thenayanhazra.github.io/ai-job-crawler/)** — drop or paste your resume (`.pdf`, `.docx`, `.md`, `.txt`, LinkedIn text) with **100% local in-browser parsing** (your CV never leaves your device) to rank a live catalog across **40+ verified AI, Security, Cloud & FinTech boards** refreshed every 12 hours via GitHub Actions. Includes **OS-aware Dark Mode**, **Score Any Custom JD** scratchpad, **live 5-dimension weight sliders**, **multi-profile presets**, **Application Pipeline Kanban board** (`Saved → Applied → Interviewing`), **keyboard triage shortcuts** (`j`/`k`/`s`/`a`/`i`/`x`/`/`/`o`/`d`/`?`), freshness & salary filters, CSV/HTML/YAML exports, and optional BYOK AI Deep Review.
+> **Zero-Install Web GUI (GitHub Pages):** Try it directly in your browser at **[https://thenayanhazra.github.io/ai-job-crawler/](https://thenayanhazra.github.io/ai-job-crawler/)** — drop or paste your resume (`.pdf`, `.docx`, `.md`, `.txt`, `.json`, `.yaml`, LinkedIn text) with **100% local in-browser parsing** (your CV never leaves your device) to rank a live catalog across **39 verified AI, Security, Cloud & FinTech boards** refreshed every 12 hours via GitHub Actions. Includes **OS-aware Dark Mode**, **Score Any Custom JD** scratchpad, **live 5-dimension weight sliders**, **multi-profile presets**, **Application Pipeline Kanban board** (`Saved → Applied → Interviewing`), **keyboard triage shortcuts** (`j`/`k`/`s`/`a`/`i`/`x`/`/`/`o`/`d`/`?`), freshness & salary filters, CSV/HTML/YAML exports, and optional BYOK AI Deep Review.
 
 ## Architecture
 
@@ -57,7 +61,7 @@ flowchart LR
   - Rich CLI (`job-crawler`), SQLite WAL persistence with 3-stage deduplication and incremental `--new-only` views.
   - Self-contained interactive HTML report (inline CSS/JS filter & sort, zero external CDNs), Markdown digest, JSON, and CSV exports.
   - Localhost-bound FastAPI web dashboard (`job-crawler serve`) for one-click triage (`saved`, `applied`, `interviewing`, `dismissed`) and notes.
-  - Slack (Block Kit) and Discord (Embed) webhook alerts with `--dry-run` and deduplication, plus an opt-in scheduled GitHub Actions workflow.
+  - Slack (Block Kit) and Discord (Embed) webhook alerts with `--dry-run` and deduplication, plus an opt-in [scheduled GitHub Actions workflow](.github/workflows/scheduled-crawl.yml) (see [setup guide](docs/architecture.md#4-scheduled-github-actions-workflow)).
 
 ## Quick Start
 
@@ -101,6 +105,7 @@ job-crawler serve --host 127.0.0.1 --port 8080
 | `job-crawler show <id>` | Inspect per-dimension breakdown, matched/missing skills, and LLM review |
 | `job-crawler mark <id> <status>` | Update triage status (`new`, `saved`, `applied`, `interviewing`, `dismissed`) and `--note` |
 | `job-crawler export` | Export self-contained `html`, `md`, `json`, or `csv` reports |
+| `job-crawler catalog-export` | Export static `catalog.json` and `taxonomy.json` bundles for the GitHub Pages Web GUI |
 | `job-crawler notify` | Deliver Slack/Discord alerts for new high-fit matches (`--min-grade`, `--dry-run`) |
 | `job-crawler serve` | Launch local FastAPI triage dashboard (`127.0.0.1:8080`) |
 | `job-crawler status` | View DB counts, grade distribution, triage breakdown, and latest crawl run |
@@ -120,7 +125,7 @@ pytest -v tests/unit/ tests/integration/ tests/e2e/
 job-crawler demo --out-dir /tmp/ai_job_crawler_demo_check
 ```
 
-See [docs/architecture.md](docs/architecture.md) for detailed scoring mathematics, adapter contracts, and scheduled workflow setup.
+See [docs/architecture.md](docs/architecture.md) for detailed scoring mathematics, adapter contracts, and [scheduled workflow setup](docs/architecture.md#4-scheduled-github-actions-workflow).
 
 ## Licence
 

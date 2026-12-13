@@ -99,6 +99,10 @@
       return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
     }
 
+    function isSafeHttpUrl(url) {
+      return /^https?:\/\//i.test(String(url ?? "").trim());
+    }
+
     async function loadStats() {
       const [hRes, sRes] = await Promise.all([fetch("/api/health"), fetch("/api/stats")]);
       const health = await hRes.json();
@@ -187,16 +191,20 @@
         </div>`).join("") : "";
       const matched = fit ? (fit.matched_skills || []).map((m) => esc(m.skill)).join(", ") : "";
       const missing = fit ? (fit.missing_skills || []).map(esc).join(", ") : "";
+      const urlHtml = isSafeHttpUrl(item.job.canonical_url)
+        ? `<a href="${esc(item.job.canonical_url)}" target="_blank" rel="noopener noreferrer">Open original posting ↗</a>`
+        : `<span class="sub">No valid HTTP(S) posting URL</span>`;
       pane.innerHTML = `
         <h2 style="margin:0 0 0.25rem 0;font-size:1.15rem">${esc(item.job.title)}</h2>
         <div class="meta">${esc(item.job.company)} · ${esc(item.job.location || "Unspecified")} · ${esc(item.job.work_mode)}</div>
-        <div style="margin:0.5rem 0"><a href="${esc(item.job.canonical_url)}" target="_blank" rel="noopener noreferrer">Open original posting ↗</a></div>
+        <div style="margin:0.5rem 0">${urlHtml}</div>
         <div class="triage">
           ${statuses.map((st) => `<button type="button" class="${item.status === st ? "active" : ""}" data-st="${st}">${esc(st)}</button>`).join("")}
         </div>
         <label class="sub" for="notesBox">Notes</label>
         <textarea id="notesBox">${esc(item.notes || "")}</textarea>
         <div style="margin-top:0.45rem"><button id="saveNotesBtn" type="button" style="background:#0284c7;color:#fff;border:none;border-radius:6px;padding:0.4rem 0.8rem;cursor:pointer">Save Notes</button></div>
+        <div id="triageError" role="alert" style="display:none;margin-top:0.5rem;padding:0.45rem 0.65rem;border-radius:6px;border:1px solid var(--d);color:#fecaca;background:rgba(239,68,68,0.14);font-size:0.83rem"></div>
         ${fit ? `<p style="font-size:0.9rem;margin-top:0.85rem">${esc(fit.summary)}</p>${dimsHtml}` : ""}
         ${matched ? `<div class="meta" style="margin-top:0.6rem"><strong>Matched:</strong> ${matched}</div>` : ""}
         ${missing ? `<div class="meta" style="margin-top:0.35rem"><strong>Gaps:</strong> ${missing}</div>` : ""}
@@ -210,15 +218,37 @@
     }
 
     async function updateStatus(jobId, status, notes) {
-      const res = await fetch(`/api/jobs/${jobId}/status`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status, notes }),
-      });
-      if (res.ok) {
-        const updated = await res.json();
-        renderDetail(updated);
-        await Promise.all([loadStats(), loadJobs()]);
+      const errBox = document.getElementById("triageError");
+      if (errBox) {
+        errBox.style.display = "none";
+        errBox.textContent = "";
+      }
+      try {
+        const res = await fetch(`/api/jobs/${jobId}/status`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status, notes }),
+        });
+        if (res.ok) {
+          const updated = await res.json();
+          renderDetail(updated);
+          await Promise.all([loadStats(), loadJobs()]);
+        } else {
+          let detail = `HTTP ${res.status}`;
+          try {
+            const body = await res.json();
+            if (body && body.detail) detail = String(body.detail);
+          } catch {}
+          if (errBox) {
+            errBox.textContent = `Could not update status: ${detail}`;
+            errBox.style.display = "block";
+          }
+        }
+      } catch (err) {
+        if (errBox) {
+          errBox.textContent = `Could not update status: ${err && err.message ? err.message : "Network error"}`;
+          errBox.style.display = "block";
+        }
       }
     }
 

@@ -1,6 +1,6 @@
 # AI Job Crawler — Public GitHub Pages Live Catalog Configuration
-# 40 empirically verified public ATS boards (Greenhouse, Ashby, Lever, Workable,
-# SmartRecruiters) + public remote discovery feeds, refreshed every 12 hours.
+# 39 empirically verified public ATS boards (Greenhouse, Ashby, Lever, Workable)
+# + public remote discovery feeds, refreshed every 12 hours.
 
 profile_path: "examples/profile.example.yaml"
 database_path: "/tmp/pages_catalog.db"
@@ -178,11 +178,6 @@ sources:
     enabled: true
     slug: "robinhood"
     fetch_full_list: true
-  - name: "wise"
-    type: "smartrecruiters"
-    enabled: true
-    slug: "Wise"
-    max_pages: 1
   - name: "zoox"
     type: "lever"
     enabled: true

@@ -98,10 +98,13 @@ export async function runBrowserLLMReview(job, profile, stage1, settings) {
     rawContent = data.choices?.[0]?.message?.content || "";
   } else if (provider === "gemini") {
     const root = baseUrl || "https://generativelanguage.googleapis.com";
-    const url = `${root}/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const url = `${root}/v1beta/models/${encodeURIComponent(model)}:generateContent`;
     const res = await fetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": apiKey,
+      },
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
         contents: [{ role: "user", parts: [{ text: userPrompt }] }],
@@ -160,7 +163,11 @@ export async function runBrowserLLMReview(job, profile, stage1, settings) {
   if (parsed.llm_score == null || !parsed.rationale) {
     throw new Error("LLM response missing required fields 'llm_score' or 'rationale'.");
   }
-  const llmScore = Math.max(0, Math.min(100, Math.round(Number(parsed.llm_score) * 100) / 100));
+  const rawScore = Number(parsed.llm_score);
+  if (!Number.isFinite(rawScore)) {
+    throw new Error("LLM response returned a non-finite 'llm_score'.");
+  }
+  const llmScore = Math.max(0, Math.min(100, Math.round(rawScore * 100) / 100));
   const cleanList = (arr) =>
     Array.isArray(arr) ? arr.map((x) => String(x).trim()).filter(Boolean).slice(0, 8) : [];
 

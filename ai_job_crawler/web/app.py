@@ -10,6 +10,7 @@ from fastapi.responses import HTMLResponse
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from pydantic import BaseModel
 
+from ai_job_crawler import __version__
 from ai_job_crawler.models import FitGrade, JobQueryFilter, JobStatus, WorkMode
 from ai_job_crawler.storage import JobRepository
 
@@ -29,7 +30,7 @@ def create_app(db_path: str | Path, profile_hash: str | None = None) -> FastAPI:
     app = FastAPI(
         title="AI Job Crawler Dashboard",
         description="Local-only job discovery and fitment triage dashboard.",
-        version="0.1.0",
+        version=__version__,
     )
 
     jinja = Environment(

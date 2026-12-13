@@ -198,10 +198,15 @@
         data-sources="{{ item.sources|join(',')|lower }}"
         data-status="{{ item.status.value }}"
         data-company="{{ item.job.company|lower }}"
-        data-search="{{ (item.job.title ~ ' ' ~ item.job.company ~ ' ' ~ item.job.location ~ ' ' ~ (item.fitment.summary if item.fitment else ''))|lower }}">
+        data-search="{{ (item.job.title ~ ' ' ~ item.job.company ~ ' ' ~ item.job.location ~ ' ' ~ (item.job.tags|join(' ')) ~ ' ' ~ (item.fitment.summary if item.fitment else '') ~ ' ' ~ (item.fitment.matched_skills|map(attribute='skill')|join(' ') if item.fitment else '') ~ ' ' ~ (item.fitment.missing_skills|join(' ') if item.fitment else ''))|lower }}">
         <div class="job-head">
           <div>
-            <a class="job-title" href="{{ item.job.canonical_url }}" target="_blank" rel="noopener noreferrer">{{ item.job.title }}</a>
+            {% set job_url = item.job.canonical_url or '' %}
+            {% if job_url.lower().startswith(('http://', 'https://')) %}
+            <a class="job-title" href="{{ job_url }}" target="_blank" rel="noopener noreferrer">{{ item.job.title }}</a>
+            {% else %}
+            <span class="job-title">{{ item.job.title }}</span>
+            {% endif %}
             <div class="job-meta">
               <strong>{{ item.job.company }}</strong>
               {% if item.job.location %} · {{ item.job.location }}{% endif %}
