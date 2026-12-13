@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import http.server
+import shutil
 import threading
 from pathlib import Path
 
@@ -21,9 +22,11 @@ class _QuietHandler(http.server.SimpleHTTPRequestHandler):
 
 
 @pytest.fixture()
-def static_site_url() -> str:
-    export_taxonomy_json(_SITE_DIR / "data" / "taxonomy.json")
-    handler = functools.partial(_QuietHandler, directory=str(_SITE_DIR))
+def static_site_url(tmp_path: Path) -> str:
+    site_copy = tmp_path / "site"
+    shutil.copytree(_SITE_DIR, site_copy)
+    export_taxonomy_json(site_copy / "data" / "taxonomy.json")
+    handler = functools.partial(_QuietHandler, directory=str(site_copy))
     httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()

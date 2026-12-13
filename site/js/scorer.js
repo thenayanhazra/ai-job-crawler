@@ -592,14 +592,15 @@ export function normalizeCustomJob({ title, company, location, work_mode, salary
   }
 
   let seniority = "unknown";
-  if (/\b(?:ciso|cto|vp\b|vice president|head of|chief)\b/i.test(cleanTitle)) seniority = "executive";
-  else if (/\bdirector\b/i.test(cleanTitle)) seniority = "director";
-  else if (/\bmanager\b/i.test(cleanTitle)) seniority = "manager";
-  else if (/\bprincipal|distinguished|fellow\b/i.test(cleanTitle)) seniority = "principal";
-  else if (/\bstaff\b/i.test(cleanTitle)) seniority = "staff";
-  else if (/\bsenior|sr\.?|lead|architect\b/i.test(cleanTitle)) seniority = "senior";
-  else if (/\bjunior|jr\.?|entry|associate\b/i.test(cleanTitle)) seniority = "junior";
-  else if (/\bintern\b/i.test(cleanTitle)) seniority = "intern";
+  if (/\b(?:ciso|cto|cio|ceo|chief\s+\w+\s+officer|vp\b|vice president|svp|evp|head of)\b/i.test(cleanTitle)) seniority = "executive";
+  else if (/\b(?:senior director|director|dir\.)\b/i.test(cleanTitle)) seniority = "director";
+  else if (/\b(?:engineering manager|security manager|product manager|group manager|manager)\b/i.test(cleanTitle)) seniority = "manager";
+  else if (/\b(?:principal|distinguished|fellow)\b/i.test(cleanTitle)) seniority = "principal";
+  else if (/\b(?:senior staff|staff)\b/i.test(cleanTitle)) seniority = "staff";
+  else if (/\b(?:senior|sr\.?|lead|architect)\b/i.test(cleanTitle)) seniority = "senior";
+  else if (/\b(?:intern|internship|co-op|student)\b/i.test(cleanTitle)) seniority = "intern";
+  else if (/\b(?:junior|jr\.?|entry[- ]level|associate|graduate|tier\s*1|l1)\b/i.test(cleanTitle)) seniority = "junior";
+  else if (/\b(?:mid[- ]level|intermediate|ii|iii)\b/i.test(cleanTitle)) seniority = "mid";
 
   let track = "unknown";
   if (/\bplayer-?coach|hands-on leader\b/i.test(combined)) track = "hybrid";
@@ -619,7 +620,21 @@ export function normalizeCustomJob({ title, company, location, work_mode, salary
   const maxYrs = yrsMatch && yrsMatch[2] ? parseInt(yrsMatch[2], 10) : null;
 
   const nowIso = new Date().toISOString();
-  const safeUrl = String(url || "").trim() || `custom://jd/${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const rawUrl = String(url || "").trim();
+  let safeUrl = "";
+  if (rawUrl) {
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        safeUrl = parsed.toString();
+      }
+    } catch {
+      safeUrl = "";
+    }
+  }
+  if (!safeUrl) {
+    safeUrl = `custom://jd/${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  }
 
   return {
     id: `custom-${Date.now()}`,

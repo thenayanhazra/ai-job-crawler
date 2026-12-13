@@ -319,14 +319,25 @@ _ONSITE_MODE_RE = re.compile(
 
 
 def canonicalize_url(url: str) -> str:
-    """Normalise URL scheme/host, stripping default ports, tracking params, and fragments."""
+    """Normalise URL scheme/host, stripping default ports, tracking params, and fragments.
+
+    Rejects non-HTTP(S) schemes (such as ``javascript:`` or ``data:``) and malformed ports
+    by returning an empty string.
+    """
     raw = url.strip()
     if not raw:
         return ""
     parts = urlsplit(raw)
     scheme = (parts.scheme or "https").lower()
+    if scheme not in {"http", "https"}:
+        return ""
     host = (parts.hostname or "").lower()
-    port = parts.port
+    if not host:
+        return ""
+    try:
+        port = parts.port
+    except ValueError:
+        return ""
     if port is not None and not (
         (scheme == "http" and port == 80) or (scheme == "https" and port == 443)
     ):

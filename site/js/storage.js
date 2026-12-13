@@ -179,13 +179,23 @@ export function downloadTextFile(filename, content, mimeType) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+export function isSafeHttpUrl(url) {
+  return /^https?:\/\//i.test(String(url ?? "").trim());
+}
+
 export function buildCsvExport(items, triageMap) {
   const header = [
     "grade", "final_score", "status", "title", "company", "work_mode",
     "location", "salary_min", "salary_max", "salary_currency", "sources",
     "matched_skills", "missing_skills", "notes", "url",
   ];
-  const csvCell = (val) => `"${String(val ?? "").replace(/"/g, '""')}"`;
+  const csvCell = (val) => {
+    let text = String(val ?? "");
+    if (/^[=+\-@\t\r]/.test(text)) {
+      text = `'${text}`;
+    }
+    return `"${text.replace(/"/g, '""')}"`;
+  };
   const rows = [header.join(",")];
   for (const { job, fitment } of items) {
     const tr = triageMap[job.canonical_url] || { status: "new", notes: "" };
@@ -224,8 +234,22 @@ export function buildProfileYaml(profile) {
       profile.skills
         .map(
           (s) =>
-            `  - name: ${q(s.name)}\n    proficiency: ${Number(s.proficiency ?? 1).toFixed(2)}\n    must_have: ${Boolean(s.must_have)}`
+            `  - name: ${q(typeof s === "string" ? s : s.name)}\n    proficiency: ${Number(typeof s === "string" ? 1 : (s.proficiency ?? 1)).toFixed(2)}\n    must_have: ${Boolean(typeof s === "object" && s.must_have)}`
         )
+        .join("\n")
+    : " []";
+
+  const domainsYaml = profile.domains?.length
+    ? "\n" +
+      profile.domains
+        .map((d) => {
+          const kwBlock = listYaml(d.keywords || [], "      ");
+          return (
+            `  - name: ${q(d.name || "")}\n` +
+            `    weight: ${Number(d.weight ?? 1.0).toFixed(2)}\n` +
+            `    keywords:${kwBlock}`
+          );
+        })
         .join("\n")
     : " []";
 
@@ -233,6 +257,7 @@ export function buildProfileYaml(profile) {
     "# Exported from AI Job Crawler Web GUI",
     `name: ${q(profile.name || "Candidate")}`,
     `headline: ${q(profile.headline || "")}`,
+    `summary: ${q(profile.summary || "")}`,
     `seniority: ${q(profile.seniority || "unknown")}`,
     `track: ${q(profile.track || "any")}`,
     `years_experience: ${profile.years_experience ?? "null"}`,
@@ -240,11 +265,15 @@ export function buildProfileYaml(profile) {
     `excluded_titles:${listYaml(profile.excluded_titles)}`,
     `skills:${skillsYaml}`,
     `certifications:${listYaml(profile.certifications)}`,
+    `domains:${domainsYaml}`,
+    `preferred_employer_types:${listYaml(profile.preferred_employer_types)}`,
+    `avoided_employer_types:${listYaml(profile.avoided_employer_types)}`,
     `preferred_work_modes:${listYaml(profile.preferred_work_modes)}`,
     `strict_remote: ${Boolean(profile.strict_remote)}`,
     `preferred_locations:${listYaml(profile.preferred_locations)}`,
     `min_salary: ${profile.min_salary ?? "null"}`,
     `salary_currency: ${q(profile.salary_currency || "USD")}`,
+    `must_have_keywords:${listYaml(profile.must_have_keywords)}`,
     `soft_exclusions:${listYaml(profile.soft_exclusions)}`,
     `hard_dealbreakers:${listYaml(profile.hard_dealbreakers)}`,
     `excluded_companies:${listYaml(profile.excluded_companies)}`,
@@ -256,9 +285,12 @@ export function buildStandaloneHtmlExport(items, profile, triageMap) {
   const rows = items
     .map(({ job, fitment }) => {
       const tr = triageMap[job.canonical_url] || { status: "new", notes: "" };
+      const titleCell = isSafeHttpUrl(job.canonical_url)
+        ? `<a href="${escapeHtml(job.canonical_url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(job.title)}</a>`
+        : `<span>${escapeHtml(job.title)}</span>`;
       return `<tr>
         <td><strong>${escapeHtml(fitment.grade)}</strong> (${fitment.final_score.toFixed(1)})</td>
-        <td><a href="${escapeHtml(job.canonical_url)}" target="_blank" rel="noopener">${escapeHtml(job.title)}</a></td>
+        <td>${titleCell}</td>
         <td>${escapeHtml(job.company)}</td>
         <td>${escapeHtml(job.work_mode)} · ${escapeHtml(job.location || "Unspecified")}</td>
         <td>${escapeHtml(tr.status)}</td>

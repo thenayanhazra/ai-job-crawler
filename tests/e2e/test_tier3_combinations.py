@@ -330,7 +330,7 @@ def test_combo_crawl_etag_304_plus_incremental_new_only_list_and_notify(
     new_wh = [w for w in mock_server.webhook_payloads[wh_after_run1:] if w["target"] == "slack"]
     assert len(new_wh) >= 1, "Expected Run 2 Slack alert for newly discovered Ashby role"
     payload_text = str(new_wh[0]["payload"])
-    assert "Staff AI Security & Governance Architect" in payload_text
+    assert "Staff AI Security &amp; Governance Architect" in payload_text
     assert "Staff AI Security Architect" not in payload_text
 
 

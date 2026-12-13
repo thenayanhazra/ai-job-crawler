@@ -8,6 +8,7 @@ missing key, timeout, transport error, or invalid schema output.
 from __future__ import annotations
 
 import json
+import math
 import re
 from typing import Any
 
@@ -107,6 +108,8 @@ def parse_llm_analysis(raw_text: str, *, provider: str, model: str) -> LLMAnalys
     if "llm_score" not in data or "rationale" not in data:
         raise ValueError("LLM JSON missing required keys 'llm_score' or 'rationale'.")
     raw_score = float(data["llm_score"])
+    if not math.isfinite(raw_score):
+        raise ValueError(f"LLM score must be finite, got {data['llm_score']!r}.")
     clamped_score = max(0.0, min(100.0, round(raw_score, 2)))
     rationale = str(data["rationale"]).strip()
     if not rationale:
@@ -202,7 +205,9 @@ class LLMReRanker:
                 url = f"{root}/models/{model}:generateContent"
             else:
                 url = f"{root}/v1beta/models/{model}:generateContent"
-            params = {"key": api_key} if api_key else {}
+            headers = {"Content-Type": "application/json"}
+            if api_key:
+                headers["x-goog-api-key"] = api_key
             body = {
                 "systemInstruction": {"parts": [{"text": _SYSTEM_PROMPT}]},
                 "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
@@ -211,7 +216,7 @@ class LLMReRanker:
                     "responseMimeType": "application/json",
                 },
             }
-            resp = await client.post(url, params=params, json=body)
+            resp = await client.post(url, headers=headers, json=body)
             resp.raise_for_status()
             data = resp.json()
             parts = data["candidates"][0]["content"]["parts"]

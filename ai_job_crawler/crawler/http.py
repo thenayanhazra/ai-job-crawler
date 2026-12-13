@@ -115,8 +115,10 @@ def _is_disallowed_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> 
     )
 
 
-def validate_url_ssrf(url: str, *, allow_local_hosts: bool = False) -> None:
-    """Validate URL scheme and destination IP against SSRF restrictions."""
+def _validate_url_host_prefix(
+    url: str, *, allow_local_hosts: bool = False
+) -> tuple[str, str, int] | None:
+    """Validate URL scheme/host/IP literal and return ``(scheme, host, port)`` if DNS is needed."""
     parts = urlsplit(url.strip())
     scheme = parts.scheme.lower()
     if scheme not in {"http", "https"}:
@@ -127,8 +129,13 @@ def validate_url_ssrf(url: str, *, allow_local_hosts: bool = False) -> None:
     if not host:
         raise SSRFBlockedError(f"URL is missing a valid hostname: {url!r}")
 
+    try:
+        port = parts.port or (443 if scheme == "https" else 80)
+    except ValueError as exc:
+        raise SSRFBlockedError(f"URL has an invalid port: {url!r}") from exc
+
     if allow_local_hosts:
-        return
+        return None
 
     lower_host = host.lower().strip(".")
     if lower_host in {"localhost", "localhost.localdomain"} or lower_host.endswith(".local"):
@@ -143,15 +150,12 @@ def validate_url_ssrf(url: str, *, allow_local_hosts: bool = False) -> None:
     if ip_literal is not None:
         if _is_disallowed_ip(ip_literal):
             raise SSRFBlockedError(f"Private/local IP address blocked by SSRF guard: '{host}'.")
-        return
+        return None
 
-    # DNS resolution check (fail closed on private/loopback resolutions)
-    try:
-        infos = socket.getaddrinfo(host, parts.port or (443 if scheme == "https" else 80))
-    except socket.gaierror:
-        # Unresolvable host will fail cleanly during transport connect.
-        return
+    return scheme, host, port
 
+
+def _check_resolved_addrinfos(host: str, infos: list[Any]) -> None:
     for info in infos:
         sockaddr = info[4]
         if not sockaddr:
@@ -165,6 +169,37 @@ def validate_url_ssrf(url: str, *, allow_local_hosts: bool = False) -> None:
             raise SSRFBlockedError(
                 f"Hostname '{host}' resolved to blocked address '{resolved_ip}'."
             )
+
+
+def validate_url_ssrf(url: str, *, allow_local_hosts: bool = False) -> None:
+    """Validate URL scheme and destination IP against SSRF restrictions."""
+    pending = _validate_url_host_prefix(url, allow_local_hosts=allow_local_hosts)
+    if pending is None:
+        return
+    _, host, port = pending
+
+    # DNS resolution check (fail closed on private/loopback resolutions)
+    try:
+        infos = socket.getaddrinfo(host, port)
+    except socket.gaierror:
+        # Unresolvable host will fail cleanly during transport connect.
+        return
+    _check_resolved_addrinfos(host, infos)
+
+
+async def validate_url_ssrf_async(url: str, *, allow_local_hosts: bool = False) -> None:
+    """Async variant of :func:`validate_url_ssrf` using non-blocking event-loop DNS."""
+    pending = _validate_url_host_prefix(url, allow_local_hosts=allow_local_hosts)
+    if pending is None:
+        return
+    _, host, port = pending
+
+    loop = asyncio.get_running_loop()
+    try:
+        infos = await loop.getaddrinfo(host, port)
+    except socket.gaierror:
+        return
+    _check_resolved_addrinfos(host, infos)
 
 
 def detect_block_reason(
@@ -314,7 +349,9 @@ class PoliteHttpClient:
     async def _fetch_robots(self, origin: str) -> tuple[RobotFileParser | None, float | None]:
         robots_url = f"{origin}/robots.txt"
         try:
-            validate_url_ssrf(robots_url, allow_local_hosts=self.policy.allow_local_hosts)
+            await validate_url_ssrf_async(
+                robots_url, allow_local_hosts=self.policy.allow_local_hosts
+            )
             client = self._ensure_client()
             resp = await client.get(robots_url, timeout=min(5.0, self.policy.timeout_seconds))
             if resp.status_code == 200 and resp.content:
@@ -363,7 +400,7 @@ class PoliteHttpClient:
         skip_robots: bool = False,
     ) -> HttpResponse:
         """Perform a polite, SSRF-validated, size-bounded GET request with retries."""
-        validate_url_ssrf(url, allow_local_hosts=self.policy.allow_local_hosts)
+        await validate_url_ssrf_async(url, allow_local_hosts=self.policy.allow_local_hosts)
 
         blocked_reason = self.is_host_blocked(url)
         if blocked_reason is not None:
@@ -423,10 +460,13 @@ class PoliteHttpClient:
     ) -> HttpResponse:
         client = self._ensure_client()
         current_url = start_url
+        active_headers = dict(req_headers)
 
         for _ in range(_MAX_REDIRECTS + 1):
-            validate_url_ssrf(current_url, allow_local_hosts=self.policy.allow_local_hosts)
-            async with client.stream("GET", current_url, headers=req_headers) as resp:
+            await validate_url_ssrf_async(
+                current_url, allow_local_hosts=self.policy.allow_local_hosts
+            )
+            async with client.stream("GET", current_url, headers=active_headers) as resp:
                 status = resp.status_code
                 resp_headers = {k: v for k, v in resp.headers.items()}
 
@@ -435,7 +475,9 @@ class PoliteHttpClient:
                     if not location:
                         break
                     next_url = urljoin(current_url, location)
-                    next_path = urlsplit(next_url).path.lower()
+                    cur_parts = urlsplit(current_url)
+                    next_parts = urlsplit(next_url)
+                    next_path = next_parts.path.lower()
                     if any(marker in next_path for marker in _LOGIN_URL_MARKERS):
                         raise SourceBlockedError(
                             f"Redirected to login wall: {next_url}",
@@ -443,6 +485,15 @@ class PoliteHttpClient:
                             status_code=status,
                             url=next_url,
                         )
+                    if (cur_parts.scheme.lower(), cur_parts.netloc.lower()) != (
+                        next_parts.scheme.lower(),
+                        next_parts.netloc.lower(),
+                    ):
+                        active_headers = {
+                            k: v
+                            for k, v in active_headers.items()
+                            if k.lower() not in {"if-none-match", "if-modified-since"}
+                        }
                     current_url = next_url
                     continue
 
