@@ -7,7 +7,7 @@ resume_path: null
 database_path: ".job_crawler/jobs.db"
 
 crawl:
-  user_agent: "AIJobCrawler/0.2 (+https://github.com/thenayanhazra/ai-job-crawler)"
+  user_agent: "AIJobCrawler/0.3 (+https://github.com/thenayanhazra/ai-job-crawler)"
   respect_robots: true
   requests_per_second: 1.0
   min_delay_seconds: 0.5

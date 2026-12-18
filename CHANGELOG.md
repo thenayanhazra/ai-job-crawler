@@ -4,6 +4,13 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-18
+
+### Added
+- **URL query-param deep links** (`?q=`, `?remote=`, `?grade=`, `?domain=`, `?source=`, `?preset=`, `?posted=`, `?salary_only=`, `?status=`, `?sort=`) in the GitHub Pages Web GUI with history sync and **Copy filter link**.
+- **Tailored Resume Brief** in the job detail pane showing top 3 matched strengths/bullet angles, missing skills/keywords to address, one-click **Copy Brief (Markdown)**, and optional BYOK AI Deep Review integration.
+- Offset pagination (`limit`, `offset`, `has_more`) on `/api/jobs` and live **Load more** controls in the local FastAPI dashboard.
+
 ## [0.2.0] - 2026-12-17
 
 ### Added
