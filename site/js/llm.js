@@ -64,6 +64,13 @@ function extractJsonObject(raw) {
   return obj;
 }
 
+export function isLLMConfigured(settings) {
+  if (!settings || typeof settings !== "object") return false;
+  const provider = String(settings.provider || "openai").toLowerCase();
+  if (provider === "ollama") return true;
+  return Boolean(String(settings.apiKey || "").trim());
+}
+
 export async function runBrowserLLMReview(job, profile, stage1, settings) {
   const provider = (settings.provider || "openai").toLowerCase();
   const model = (settings.model || "gpt-4.1-mini").trim();

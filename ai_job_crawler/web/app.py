@@ -104,6 +104,9 @@ def create_app(db_path: str | Path, profile_hash: str | None = None) -> FastAPI:
         return {
             "items": [item.model_dump(mode="json") for item in items],
             "total": total,
+            "limit": limit,
+            "offset": offset,
+            "has_more": (offset + len(items)) < total,
         }
 
     def _parse_job_id_or_404(job_id: str) -> int:

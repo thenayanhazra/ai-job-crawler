@@ -303,7 +303,12 @@
             <label style="display:inline-flex;align-items:center;gap:0.3rem;font-size:0.8rem;color:var(--ink-secondary);cursor:pointer">
               <input id="includeDismissed" type="checkbox" /> Dismissed
             </label>
+            <div class="filter-actions-right">
+              <button id="copyFilterLinkBtn" type="button" class="btn btn-sm" title="Copy shareable deep link for current filters">Copy filter link</button>
+              <button id="resetFiltersBtn" type="button" class="btn btn-ghost btn-sm" hidden>Reset</button>
+            </div>
           </div>
+          <div id="activeDomainChip" class="active-filter-chip" hidden></div>
         </div>
 
         <div id="jobFeed" class="job-feed"></div>

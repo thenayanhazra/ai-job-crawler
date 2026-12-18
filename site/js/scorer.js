@@ -740,3 +740,198 @@ export function scoreCatalog(jobs, profile, taxonomy, customWeights = null) {
     })
     .sort((a, b) => b.fitment.final_score - a.fitment.final_score);
 }
+
+/**
+ * Build a deterministic, evidence-backed Tailored Resume Brief for a selected job.
+ * Optionally integrates Stage 2 BYOK AI Deep Review tips when fitment.llm_analysis is present.
+ */
+export function buildTailoredResumeBrief(job = {}, fitment = {}, profile = {}) {
+  const roleTitle = String(job.title || "Target Role").trim() || "Target Role";
+  const company = String(job.company || "Target Company").trim() || "Target Company";
+  const grade = String(fitment.grade || "C");
+  const score = Number.isFinite(Number(fitment.final_score)) ? Number(fitment.final_score) : 0;
+
+  const matchedSkills = Array.isArray(fitment.matched_skills) ? [...fitment.matched_skills] : [];
+  matchedSkills.sort((a, b) => {
+    const reqRank = (m) => (m?.matched_in === "required" ? 2 : m?.matched_in === "preferred" ? 1 : 0);
+    return reqRank(b) - reqRank(a) || Number(b?.proficiency ?? 0) - Number(a?.proficiency ?? 0);
+  });
+
+  const missingSkills = Array.from(
+    new Set((Array.isArray(fitment.missing_skills) ? fitment.missing_skills : []).map((s) => String(s || "").trim()).filter(Boolean))
+  );
+
+  // Determine domain overlaps directly against the posting for concrete evidence
+  const combinedJobText = `${job.title || ""}\n${job.company || ""}\n${(job.tags || []).join(" ")}\n${job.description_text || ""}`;
+  const matchedDomains = [];
+  for (const dom of profile.domains || []) {
+    const terms = dom?.keywords?.length ? dom.keywords : dom?.name ? [dom.name] : [];
+    const hits = terms.filter((kw) => containsPhrase(combinedJobText, kw));
+    if (hits.length) {
+      matchedDomains.push({
+        name: String(dom.name || "Target Domain"),
+        hits: hits.slice(0, 4),
+        weight: Number(dom.weight ?? 1.0),
+      });
+    }
+  }
+  matchedDomains.sort((a, b) => b.hits.length * b.weight - a.hits.length * a.weight);
+
+  const strengths = [];
+  const usedLabels = new Set();
+  const pushStrength = (label, evidence, bulletAngle) => {
+    const key = label.toLowerCase();
+    if (usedLabels.has(key) || strengths.length >= 3) return;
+    usedLabels.add(key);
+    strengths.push({ label, evidence, bulletAngle });
+  };
+
+  // 1. Top required / high-proficiency matched skill cluster
+  const requiredMatches = matchedSkills.filter((m) => m?.matched_in === "required").map((m) => m.skill);
+  const topSkillNames = matchedSkills.map((m) => m?.skill).filter(Boolean);
+  if (requiredMatches.length) {
+    const primary = requiredMatches.slice(0, 3);
+    pushStrength(
+      `Core required match: ${primary.join(", ")}`,
+      `Directly matches ${requiredMatches.length} required skill${requiredMatches.length === 1 ? "" : "s"} in the posting.`,
+      `Lead your top experience section with a quantified ${primary.join(" / ")} delivery outcome directly relevant to ${roleTitle} at ${company}.`
+    );
+  } else if (topSkillNames.length) {
+    const primary = topSkillNames.slice(0, 3);
+    pushStrength(
+      `Matched technical stack: ${primary.join(", ")}`,
+      `Overlaps with ${topSkillNames.length} skill${topSkillNames.length === 1 ? "" : "s"} extracted from the role description.`,
+      `Open your most recent role with concrete architecture, scale, or impact metrics showcasing ${primary.join(", ")}.`
+    );
+  }
+
+  // 2. Domain overlap strength
+  if (matchedDomains.length) {
+    const topDom = matchedDomains[0];
+    pushStrength(
+      `Domain alignment: ${topDom.name}`,
+      `Matched domain terms in posting: ${topDom.hits.join(", ")}.`,
+      `Mirror ${company}'s problem space by framing 1–2 bullets around ${topDom.name} outcomes (${topDom.hits.slice(0, 3).join(", ")}).`
+    );
+  }
+
+  // 3. Secondary matched skills cluster or certification match
+  const certEvidence = (fitment.dimensions?.skills?.evidence || []).find((e) =>
+    /^Certifications matched:/i.test(String(e))
+  );
+  if (certEvidence) {
+    pushStrength(
+      "Verified certification alignment",
+      certEvidence,
+      `Keep ${certEvidence.replace(/^Certifications matched:\s*/i, "").replace(/\.$/, "")} prominent in your resume header for immediate recruiter triage.`
+    );
+  }
+
+  if (strengths.length < 3 && topSkillNames.length > 3) {
+    const secondary = topSkillNames.slice(3, 6);
+    pushStrength(
+      `Supporting stack depth: ${secondary.join(", ")}`,
+      `Additional matched capabilities reinforcing end-to-end ownership.`,
+      `Weave ${secondary.join(", ")} into cross-functional delivery bullets to demonstrate breadth alongside core depth.`
+    );
+  }
+
+  // 4. Seniority / title altitude alignment if still under 3 strengths
+  const titleDim = fitment.dimensions?.title;
+  if (strengths.length < 3 && titleDim && Number(titleDim.score) >= 60) {
+    const sen = profile.seniority && profile.seniority !== "unknown" ? profile.seniority : "target";
+    const yrsNote = profile.years_experience != null ? `${profile.years_experience}+ years` : "proven";
+    pushStrength(
+      `Role & seniority alignment (${Math.round(Number(titleDim.score))}/100)`,
+      (titleDim.evidence || []).join(" ") || `Aligned with ${roleTitle} scope.`,
+      `Anchor your summary at ${sen} altitude (${yrsNote} experience), highlighting technical scope, stakeholder influence, and measurable business outcomes.`
+    );
+  }
+
+  // Graceful fallback if posting had sparse extracted skills
+  if (!strengths.length) {
+    const fallbackSkills = (profile.skills || [])
+      .slice(0, 3)
+      .map((s) => (typeof s === "string" ? s : s.name))
+      .filter(Boolean);
+    pushStrength(
+      "Transferable core background",
+      fitment.summary || "Review job description keywords to align phrasing.",
+      fallbackSkills.length
+        ? `Highlight measurable deliverables using ${fallbackSkills.join(", ")} and mirror the exact terminology used in ${company}'s posting.`
+        : `Mirror the core responsibilities of ${roleTitle} in your top 3 resume bullets with concrete, quantified outcomes.`
+    );
+  }
+
+  const gaps = missingSkills.slice(0, 5).map((skill) => ({
+    skill,
+    action: `Surface hands-on '${skill}' evidence if possessed, or bridge with an adjacent project example in your summary/cover note.`,
+  }));
+
+  const watchouts = [
+    ...(Array.isArray(fitment.disqualification_reasons) ? fitment.disqualification_reasons : []),
+    ...(Array.isArray(fitment.penalties_applied) ? fitment.penalties_applied : []),
+  ];
+
+  const llm = fitment.llm_analysis || null;
+  const aiTailoringTips = Array.isArray(llm?.resume_tailoring_tips)
+    ? llm.resume_tailoring_tips.map((x) => String(x).trim()).filter(Boolean)
+    : [];
+  const aiTalkingPoints = Array.isArray(llm?.talking_points)
+    ? llm.talking_points.map((x) => String(x).trim()).filter(Boolean)
+    : [];
+  const isAiUpgraded = Boolean(llm && (aiTailoringTips.length || aiTalkingPoints.length || llm.rationale));
+
+  const headlineAngle = topSkillNames.length
+    ? `Position as a ${profile.seniority && profile.seniority !== "unknown" ? profile.seniority : "hands-on"} candidate bringing ${topSkillNames.slice(0, 3).join(", ")}${matchedDomains.length ? ` across ${matchedDomains[0].name}` : ""} for ${roleTitle} at ${company}.`
+    : `Tailor your opening summary directly to ${roleTitle} at ${company}, leading with measurable delivery outcomes.`;
+
+  const mdLines = [
+    `# Tailored Resume Brief: ${roleTitle} — ${company}`,
+    "",
+    `- **Fitment:** Grade ${grade} (${score.toFixed(1)}/100)`,
+    job.work_mode ? `- **Work Mode / Location:** ${job.work_mode}${job.location ? ` · ${job.location}` : ""}` : "",
+    /^https?:\/\//i.test(String(job.canonical_url || "")) ? `- **Role URL:** ${job.canonical_url}` : "",
+    `- **Positioning Angle:** ${headlineAngle}`,
+    "",
+    "## Top Matched Strengths & Suggested Bullet Angles",
+    ...strengths.map((s, i) => `${i + 1}. **${s.label}** — ${s.bulletAngle} _(${s.evidence})_`),
+  ].filter((line) => line !== "");
+
+  if (gaps.length) {
+    mdLines.push("", "## Missing Skills / Keywords to Address");
+    for (const g of gaps) {
+      mdLines.push(`- **${g.skill}:** ${g.action}`);
+    }
+  } else {
+    mdLines.push("", "## Missing Skills / Keywords to Address", "- No major taxonomy skill gaps detected for this posting.");
+  }
+
+  if (watchouts.length) {
+    mdLines.push("", "## Guardrail Watch-Outs");
+    for (const w of watchouts) mdLines.push(`- ${w}`);
+  }
+
+  if (isAiUpgraded) {
+    mdLines.push("", `## AI Deep Review Upgrade (${llm.provider} / ${llm.model})`);
+    if (llm.rationale) mdLines.push(`- **Rationale:** ${llm.rationale}`);
+    for (const tip of aiTailoringTips) mdLines.push(`- **Tailoring Tip:** ${tip}`);
+    for (const tp of aiTalkingPoints) mdLines.push(`- **Interview Talking Point:** ${tp}`);
+  }
+
+  return {
+    roleTitle,
+    company,
+    grade,
+    score,
+    headlineAngle,
+    strengths: strengths.slice(0, 3),
+    gaps,
+    watchouts,
+    aiTailoringTips,
+    aiTalkingPoints,
+    isAiUpgraded,
+    markdown: mdLines.join("\n") + "\n",
+  };
+}
+
