@@ -6,7 +6,7 @@ profile_path: "examples/profile.example.yaml"
 database_path: "/tmp/pages_catalog.db"
 
 crawl:
-  user_agent: "AIJobCrawler/0.2 (+https://github.com/thenayanhazra/ai-job-crawler)"
+  user_agent: "AIJobCrawler/0.3 (+https://github.com/thenayanhazra/ai-job-crawler)"
   respect_robots: true
   requests_per_second: 4.0
   min_delay_seconds: 0.2

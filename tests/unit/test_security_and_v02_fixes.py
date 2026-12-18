@@ -260,10 +260,10 @@ async def test_validate_url_ssrf_async_blocks_private_resolution(
 
 
 def test_version_0_2_0_consistency(tmp_path: Path) -> None:
-    assert __version__ == "0.2.0"
+    assert __version__ == "0.3.0"
     app = create_app(tmp_path / "test.db")
-    assert app.version == "0.2.0"
-    assert CrawlPolicyConfig().user_agent.startswith("AIJobCrawler/0.2")
+    assert app.version == "0.3.0"
+    assert CrawlPolicyConfig().user_agent.startswith("AIJobCrawler/0.3")
 
 
 def test_web_gui_yaml_round_trip_csv_xss_and_seniority_parity() -> None:

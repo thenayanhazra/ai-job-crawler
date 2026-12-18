@@ -69,7 +69,7 @@ class _ConfigModel(BaseModel):
 class CrawlPolicyConfig(_ConfigModel):
     """HTTP politeness, concurrency, SSRF, and optional browser rendering policy."""
 
-    user_agent: str = "AIJobCrawler/0.2 (+https://github.com/thenayanhazra/ai-job-crawler)"
+    user_agent: str = "AIJobCrawler/0.3 (+https://github.com/thenayanhazra/ai-job-crawler)"
     respect_robots: bool = True
     requests_per_second: float = Field(default=1.0, gt=0.0, le=50.0)
     min_delay_seconds: float = Field(default=0.5, ge=0.0, le=60.0)
