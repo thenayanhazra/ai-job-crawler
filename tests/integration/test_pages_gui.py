@@ -249,3 +249,55 @@ async def test_pages_gui_v2_features_dark_mode_custom_jd_weights_pipeline_and_sh
     assert page_errors == [], f"Uncaught page errors: {page_errors}"
     real_console_errors = [e for e in console_errors if "fonts.googleapis.com" not in e]
     assert real_console_errors == [], f"Console errors: {real_console_errors}"
+
+
+@pytest.mark.asyncio
+async def test_pages_gui_url_deep_links_and_tailored_resume_brief(
+    static_site_url: str,
+) -> None:
+    playwright_mod = pytest.importorskip("playwright.async_api")
+
+    console_errors: list[str] = []
+    page_errors: list[str] = []
+
+    async with playwright_mod.async_playwright() as p:
+        browser = await _launch_browser(p)
+        context = await browser.new_context(viewport={"width": 1440, "height": 900})
+        page = await context.new_page()
+        page.on(
+            "console",
+            lambda msg: console_errors.append(msg.text) if msg.type == "error" else None,
+        )
+        page.on("pageerror", lambda exc: page_errors.append(str(exc)))
+
+        await page.goto(
+            f"{static_site_url}/index.html?q=AI+Security&remote=true&grade=A",
+            wait_until="domcontentloaded",
+        )
+        await page.wait_for_selector(".job-card", timeout=10000)
+
+        # Filters hydrated from URL query params
+        assert await page.locator("#searchInput").input_value() == "AI Security"
+        assert await page.locator("#filterMode").input_value() == "remote"
+        assert await page.locator("#filterGrade").input_value() == "A"
+        assert await page.locator("#copyFilterLinkBtn").is_visible()
+
+        # Tailored Resume Brief renders with strengths, gaps, and Copy Brief button
+        await page.wait_for_selector("#tailoredResumeBrief", timeout=5000)
+        brief_text = await page.locator("#tailoredResumeBrief").inner_text()
+        assert "Tailored Resume Brief" in brief_text
+        assert "top matched strengths" in brief_text.lower()
+        assert "missing skills / keywords to address" in brief_text.lower()
+        assert await page.locator("#copyResumeBriefBtn").is_visible()
+
+        # Reset clears URL query params cleanly without polluting URL
+        await page.click("#resetFiltersBtn")
+        await page.wait_for_timeout(100)
+        assert "?" not in page.url
+
+        await browser.close()
+
+    assert page_errors == [], f"Uncaught page errors: {page_errors}"
+    real_console_errors = [e for e in console_errors if "fonts.googleapis.com" not in e]
+    assert real_console_errors == [], f"Console errors: {real_console_errors}"
+

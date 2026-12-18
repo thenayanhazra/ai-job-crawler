@@ -1040,6 +1040,127 @@ textarea {
   overflow-y: auto;
 }
 
+.filter-actions-right {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.active-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  align-self: flex-start;
+  padding: 0.24rem 0.62rem;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.77rem;
+  font-weight: 600;
+}
+
+.active-filter-chip[hidden] {
+  display: none;
+}
+
+.active-filter-chip button {
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-size: 0.9rem;
+  line-height: 1;
+  padding: 0 0.1rem;
+}
+
+/* Tailored Resume Brief */
+.resume-brief-card {
+  margin-top: 0.9rem;
+  padding: 0.85rem 0.92rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-subtle);
+}
+
+.resume-brief-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+}
+
+.resume-brief-head h3 {
+  margin: 0;
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--ink);
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+
+.resume-brief-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}
+
+.brief-badge {
+  font-size: 0.66rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 0.1rem 0.42rem;
+  border-radius: 999px;
+  background: var(--grade-a-bg);
+  color: var(--grade-a);
+}
+
+.brief-badge.ai {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.brief-angle {
+  margin: 0.48rem 0 0.65rem 0;
+  font-size: 0.79rem;
+  color: var(--ink-secondary);
+}
+
+.brief-subhead {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-muted);
+  margin: 0.55rem 0 0.3rem 0;
+}
+
+.brief-list {
+  margin: 0;
+  padding-left: 1.1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.42rem;
+  font-size: 0.79rem;
+  color: var(--ink);
+}
+
+.brief-list li {
+  line-height: 1.42;
+}
+
+.brief-evidence {
+  display: block;
+  font-size: 0.73rem;
+  color: var(--ink-muted);
+  margin-top: 0.1rem;
+}
+
 /* Modals */
 .modal-backdrop {
   position: fixed;

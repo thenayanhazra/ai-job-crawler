@@ -1,13 +1,19 @@
-import { runBrowserLLMReview } from "./llm.js";
+import { isLLMConfigured, runBrowserLLMReview } from "./llm.js";
 import {
   buildTaxonomyMatcher,
   extractProfileFromResumeText,
   parseUploadedFile,
 } from "./resume_parser.js";
-import { normalizeCustomJob, normalizeWeights, scoreCatalog } from "./scorer.js";
+import {
+  buildTailoredResumeBrief,
+  normalizeCustomJob,
+  normalizeWeights,
+  scoreCatalog,
+} from "./scorer.js";
 import {
   DEFAULT_WEIGHTS,
   buildCsvExport,
+  buildFilterQueryString,
   buildProfileYaml,
   buildStandaloneHtmlExport,
   downloadTextFile,
@@ -19,6 +25,7 @@ import {
   loadScoringWeights,
   loadThemePreference,
   loadTriageMap,
+  parseUrlFilters,
   readAndAdvanceLastVisit,
   saveCustomJobs,
   saveLLMSettings,
@@ -221,10 +228,12 @@ const state = {
   scored: [],
   filtered: [],
   selectedUrl: null,
+  activePreset: "",
   filters: {
     query: "",
     grade: "",
     workMode: "",
+    domain: "",
     source: "",
     postedDays: 0,
     status: "",
@@ -237,6 +246,133 @@ const state = {
 };
 
 const $ = (id) => document.getElementById(id);
+
+async function copyTextToClipboard(text) {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fallback below
+    }
+  }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove();
+    return Boolean(ok);
+  } catch {
+    return false;
+  }
+}
+
+function getShareableFilterUrl() {
+  const qs = buildFilterQueryString(state.filters, state.activePreset);
+  const base = `${window.location.origin}${window.location.pathname}`;
+  return qs ? `${base}?${qs}` : base;
+}
+
+function syncUrlFromFilters() {
+  if (typeof window === "undefined" || !window.history?.replaceState) return;
+  try {
+    const qs = buildFilterQueryString(state.filters, state.activePreset);
+    const nextPath = qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
+    const currentPath = `${window.location.pathname}${window.location.search}`;
+    if (nextPath !== currentPath) {
+      window.history.replaceState(null, "", nextPath);
+    }
+  } catch {
+    // Ignore history API restrictions in opaque origins
+  }
+}
+
+function syncFilterInputsFromState() {
+  const f = state.filters;
+  $("searchInput").value = f.query || "";
+  $("filterGrade").value = f.grade || "";
+  $("filterMode").value = f.workMode || "";
+  $("filterPosted").value = f.postedDays ? String(f.postedDays) : "";
+  $("filterStatus").value = f.status || "";
+  $("filterSalaryOnly").checked = Boolean(f.salaryOnly);
+  $("filterNewOnly").checked = Boolean(f.newOnly);
+  $("includeDismissed").checked = Boolean(f.includeDismissed);
+  $("sortSelect").value = f.sortBy || "score_desc";
+
+  const srcEl = $("filterSource");
+  if (f.source) {
+    const hasOpt = Array.from(srcEl.options).some((opt) => opt.value === f.source);
+    if (!hasOpt) {
+      const opt = document.createElement("option");
+      opt.value = f.source;
+      opt.textContent = f.source;
+      srcEl.appendChild(opt);
+    }
+    srcEl.value = f.source;
+  } else {
+    srcEl.value = "";
+  }
+
+  const domainChip = $("activeDomainChip");
+  if (domainChip) {
+    if (f.domain) {
+      domainChip.hidden = false;
+      domainChip.innerHTML = `<span>Domain filter: <strong>${escapeHtml(f.domain)}</strong></span><button type="button" id="clearDomainFilterBtn" aria-label="Clear domain filter">×</button>`;
+      $("clearDomainFilterBtn")?.addEventListener("click", () => {
+        state.filters.domain = "";
+        syncFilterInputsFromState();
+        applyFiltersAndRender({ resetPagination: true });
+      });
+    } else {
+      domainChip.hidden = true;
+      domainChip.innerHTML = "";
+    }
+  }
+
+  const hasActiveFilters = Boolean(
+    f.query ||
+      f.grade ||
+      f.workMode ||
+      f.domain ||
+      f.source ||
+      f.postedDays > 0 ||
+      f.status ||
+      f.salaryOnly ||
+      f.newOnly ||
+      f.includeDismissed ||
+      f.sortBy !== "score_desc"
+  );
+  const resetBtn = $("resetFiltersBtn");
+  if (resetBtn) resetBtn.hidden = !hasActiveFilters;
+}
+
+function hydrateFiltersFromUrl() {
+  const parsed = parseUrlFilters(window.location.search);
+  if (!parsed.hasParams) return;
+
+  if (parsed.preset && SAMPLE_PROFILES[parsed.preset]) {
+    state.profile = structuredClone(SAMPLE_PROFILES[parsed.preset]);
+    state.activePreset = parsed.preset;
+    showParseStatus(
+      `Loaded preset from link: ${state.profile.name} (${state.profile.headline}).`,
+      "ok"
+    );
+  }
+  if (parsed.query) state.filters.query = parsed.query;
+  if (parsed.workMode) state.filters.workMode = parsed.workMode;
+  if (parsed.grade) state.filters.grade = parsed.grade;
+  if (parsed.domain) state.filters.domain = parsed.domain;
+  if (parsed.source) state.filters.source = parsed.source;
+  if (parsed.postedDays) state.filters.postedDays = parsed.postedDays;
+  if (parsed.status) state.filters.status = parsed.status;
+  if (parsed.salaryOnly) state.filters.salaryOnly = true;
+  if (parsed.sortBy) state.filters.sortBy = parsed.sortBy;
+}
 
 function getTriage(url) {
   return state.triage[url] || { status: "new", notes: "", updatedAt: null };
@@ -425,7 +561,8 @@ function persistActiveProfile() {
   }
 }
 
-function onProfileMutated() {
+function onProfileMutated({ keepPreset = false } = {}) {
+  if (!keepPreset) state.activePreset = "";
   state.llmCache = {};
   persistActiveProfile();
   syncProfileFormFromState();
@@ -500,9 +637,12 @@ function applyFiltersAndRender({ resetPagination = false } = {}) {
 
   const f = state.filters;
   const q = f.query.trim().toLowerCase();
+  const domainQ = (f.domain || "").trim().toLowerCase();
   const nowMs = Date.now();
 
   updatePipelineCount();
+  syncFilterInputsFromState();
+  syncUrlFromFilters();
 
   // Compute grade distribution over non-dismissed roles (unless dismissed included)
   const counts = { A: 0, B: 0, C: 0, D: 0 };
@@ -546,6 +686,11 @@ function applyFiltersAndRender({ resetPagination = false } = {}) {
       if (!ts || nowMs - ts > f.postedDays * 86400 * 1000) return false;
     }
     if (f.minScore > 0 && fitment.final_score < f.minScore) return false;
+    if (domainQ) {
+      const domEvidence = (fitment.dimensions?.domain?.evidence || []).join(" ");
+      const domHay = `${job.title} ${job.department || ""} ${(job.tags || []).join(" ")} ${job.description_text} ${domEvidence}`.toLowerCase();
+      if (!domHay.includes(domainQ)) return false;
+    }
     if (q) {
       const hay = `${job.title} ${job.company} ${job.location} ${job.description_text} ${(job.tags || []).join(" ")}`.toLowerCase();
       if (!hay.includes(q)) return false;
@@ -881,6 +1026,59 @@ function renderDetailPane() {
         : ""
     }
 
+    ${(() => {
+      const brief = buildTailoredResumeBrief(job, fitment, state.profile);
+      const llmReady = isLLMConfigured(state.llmSettings);
+      const strengthsHtml = brief.strengths
+        .map(
+          (s) =>
+            `<li><strong>${escapeHtml(s.label)}:</strong> ${escapeHtml(s.bulletAngle)}<span class="brief-evidence">${escapeHtml(s.evidence)}</span></li>`
+        )
+        .join("");
+      const gapsHtml = brief.gaps.length
+        ? brief.gaps
+            .map(
+              (g) =>
+                `<li><strong>${escapeHtml(g.skill)}:</strong> ${escapeHtml(g.action)}</li>`
+            )
+            .join("")
+        : `<li>No major taxonomy skill gaps detected — focus on quantifying impact.</li>`;
+      const aiUpgradeHtml =
+        brief.isAiUpgraded && brief.aiTailoringTips.length
+          ? `<div class="brief-subhead">AI Deep Review Tailoring Tips</div>
+             <ul class="brief-list">${brief.aiTailoringTips
+               .map((tip) => `<li>${escapeHtml(tip)}</li>`)
+               .join("")}</ul>`
+          : "";
+      const upgradeBtnHtml = !brief.isAiUpgraded
+        ? `<button id="upgradeBriefAiBtn" type="button" class="btn btn-ghost btn-sm" title="${
+            llmReady
+              ? "Enhance this brief with your configured BYOK LLM"
+              : "Configure BYOK AI settings to upgrade this brief"
+          }">${llmReady ? "✨ Upgrade with AI" : "✨ AI Upgrade"}</button>`
+        : "";
+      return `<section id="tailoredResumeBrief" class="resume-brief-card" aria-label="Tailored Resume Brief">
+        <div class="resume-brief-head">
+          <h3>
+            <span>Tailored Resume Brief</span>
+            <span class="brief-badge ${brief.isAiUpgraded ? "ai" : ""}">${
+              brief.isAiUpgraded ? "AI-Upgraded" : "Deterministic"
+            }</span>
+          </h3>
+          <div class="resume-brief-actions">
+            ${upgradeBtnHtml}
+            <button id="copyResumeBriefBtn" type="button" class="btn btn-sm">Copy Brief (Markdown)</button>
+          </div>
+        </div>
+        <p class="brief-angle">${escapeHtml(brief.headlineAngle)}</p>
+        <div class="brief-subhead">Top Matched Strengths &amp; Bullet Angles</div>
+        <ol class="brief-list">${strengthsHtml}</ol>
+        <div class="brief-subhead">Missing Skills / Keywords to Address</div>
+        <ul class="brief-list">${gapsHtml}</ul>
+        ${aiUpgradeHtml}
+      </section>`;
+    })()}
+
     <details style="margin-top:0.9rem" open>
       <summary style="cursor:pointer;font-weight:700;font-size:0.84rem">Job Description</summary>
       <div class="jd-box">${escapeHtml(job.description_text || "No description provided.")}</div>
@@ -912,18 +1110,38 @@ function renderDetailPane() {
     });
   }
 
-  $("runLlmBtn").addEventListener("click", async () => {
+  const copyBriefBtn = $("copyResumeBriefBtn");
+  if (copyBriefBtn) {
+    copyBriefBtn.addEventListener("click", async () => {
+      const brief = buildTailoredResumeBrief(job, fitment, state.profile);
+      const ok = await copyTextToClipboard(brief.markdown);
+      copyBriefBtn.textContent = ok ? "Copied ✓" : "Copy failed";
+      setTimeout(() => {
+        if ($("copyResumeBriefBtn") === copyBriefBtn) {
+          copyBriefBtn.textContent = "Copy Brief (Markdown)";
+        }
+      }, 1800);
+    });
+  }
+
+  const runLlmAction = async (triggerBtn) => {
     const btn = $("runLlmBtn");
     const errBox = $("llmErrorBox");
     errBox.style.display = "none";
 
-    if (state.llmSettings.provider !== "ollama" && !state.llmSettings.apiKey) {
+    if (!isLLMConfigured(state.llmSettings)) {
       openLlmModal();
       return;
     }
 
-    btn.disabled = true;
-    btn.textContent = "Analysing...";
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Analysing...";
+    }
+    if (triggerBtn && triggerBtn !== btn) {
+      triggerBtn.disabled = true;
+      triggerBtn.textContent = "Upgrading...";
+    }
     try {
       const reviewed = await runBrowserLLMReview(job, state.profile, fitment, state.llmSettings);
       state.llmCache[job.canonical_url] = reviewed;
@@ -932,10 +1150,19 @@ function renderDetailPane() {
       errBox.textContent = String(err.message || err);
       errBox.style.display = "block";
     } finally {
-      btn.disabled = false;
-      btn.textContent = "Run AI Deep Review";
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "Run AI Deep Review";
+      }
+      if (triggerBtn && triggerBtn !== btn) {
+        triggerBtn.disabled = false;
+        triggerBtn.textContent = "✨ Upgrade with AI";
+      }
     }
-  });
+  };
+
+  $("runLlmBtn").addEventListener("click", () => runLlmAction($("runLlmBtn")));
+  $("upgradeBriefAiBtn")?.addEventListener("click", () => runLlmAction($("upgradeBriefAiBtn")));
 }
 
 function closeAllModals() {
@@ -1000,6 +1227,7 @@ function wireEvents() {
     saveProfilesMap(state.profilesStore);
     state.profile = structuredClone(target.profile);
     saveProfileLocal(state.profile);
+    state.activePreset = "";
     state.llmCache = {};
     state.selectedUrl = null;
     state.visibleCount = PAGE_SIZE;
@@ -1038,6 +1266,7 @@ function wireEvents() {
     saveProfilesMap(state.profilesStore);
     state.profile = structuredClone(state.profilesStore.profiles[nextId].profile);
     saveProfileLocal(state.profile);
+    state.activePreset = "";
     state.llmCache = {};
     state.selectedUrl = null;
     syncProfileFormFromState();
@@ -1124,10 +1353,11 @@ function wireEvents() {
       const preset = SAMPLE_PROFILES[btn.dataset.sample];
       if (!preset) return;
       state.profile = structuredClone(preset);
+      state.activePreset = btn.dataset.sample;
       state.llmCache = {};
       state.selectedUrl = null;
       state.visibleCount = PAGE_SIZE;
-      onProfileMutated();
+      onProfileMutated({ keepPreset: true });
       showParseStatus(`Loaded sample profile: ${preset.name} (${preset.headline}).`, "ok");
     });
   });
@@ -1282,6 +1512,33 @@ function wireEvents() {
     state.visibleCount += PAGE_SIZE;
     renderJobFeed();
   });
+  $("copyFilterLinkBtn")?.addEventListener("click", async () => {
+    const btn = $("copyFilterLinkBtn");
+    const url = getShareableFilterUrl();
+    const ok = await copyTextToClipboard(url);
+    btn.textContent = ok ? "Link copied ✓" : "Copy failed";
+    setTimeout(() => {
+      btn.textContent = "Copy filter link";
+    }, 1800);
+  });
+  $("resetFiltersBtn")?.addEventListener("click", () => {
+    state.filters = {
+      query: "",
+      grade: "",
+      workMode: "",
+      domain: "",
+      source: "",
+      postedDays: 0,
+      status: "",
+      salaryOnly: false,
+      newOnly: false,
+      minScore: 0,
+      includeDismissed: false,
+      sortBy: "score_desc",
+    };
+    state.activePreset = "";
+    applyFiltersAndRender({ resetPagination: true });
+  });
 
   // Custom JD modal
   $("openCustomJdBtn").addEventListener("click", openCustomJdModal);
@@ -1381,6 +1638,7 @@ function wireEvents() {
     };
     saveLLMSettings(state.llmSettings);
     closeAllModals();
+    renderDetailPane();
   });
 
   // Keyboard shortcuts modal
@@ -1499,7 +1757,9 @@ async function init() {
     state.catalog = catData;
 
     refreshSourceDropdown();
+    hydrateFiltersFromUrl();
     syncProfileFormFromState();
+    syncFilterInputsFromState();
     recomputeAndRender();
   } catch (err) {
     $("jobFeed").innerHTML = `<div class="panel empty-state">

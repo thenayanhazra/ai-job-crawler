@@ -43,6 +43,11 @@
     .dim { margin: 0.45rem 0; font-size: 0.85rem; }
     .track { height: 6px; background: var(--surface2); border-radius: 4px; overflow: hidden; margin-top: 0.2rem; }
     .fill { height: 100%; background: var(--accent); }
+    .load-more-wrap { margin-top: 0.85rem; text-align: center; }
+    .load-more-btn { background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 0.52rem 1.05rem; font-size: 0.86rem; font-weight: 600; cursor: pointer; }
+    .load-more-btn:hover { border-color: var(--accent); color: var(--accent); }
+    .load-more-btn:disabled { opacity: 0.55; cursor: default; }
+    .list-meta { display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.65rem; font-size: 0.84rem; color: var(--muted); }
     a { color: var(--accent); }
   </style>
 </head>
@@ -84,7 +89,13 @@
     </section>
 
     <section class="grid">
-      <div id="jobList" class="list"></div>
+      <div>
+        <div id="listMeta" class="list-meta" role="status" aria-live="polite">Showing 0 of 0 roles</div>
+        <div id="jobList" class="list"></div>
+        <div id="loadMoreWrap" class="load-more-wrap" style="display:none">
+          <button id="loadMoreBtn" type="button" class="load-more-btn">Load more</button>
+        </div>
+      </div>
       <aside id="detailPane" class="detail">
         <div class="sub">Select a role on the left to inspect its fitment breakdown and triage it.</div>
       </aside>
@@ -92,8 +103,12 @@
   </main>
 
   <script>
+    const PAGE_SIZE = 50;
     let currentJobs = [];
+    let totalJobs = 0;
+    let currentOffset = 0;
     let selectedId = null;
+    let requestSeq = 0;
 
     function esc(s) {
       return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -101,6 +116,25 @@
 
     function isSafeHttpUrl(url) {
       return /^https?:\/\//i.test(String(url ?? "").trim());
+    }
+
+    function buildFilterParams({ limit = PAGE_SIZE, offset = 0 } = {}) {
+      const params = new URLSearchParams();
+      const q = document.getElementById("q").value.trim();
+      const grade = document.getElementById("grade").value;
+      const status = document.getElementById("status").value;
+      const wm = document.getElementById("workMode").value;
+      const minScore = document.getElementById("minScore").value;
+      const incDis = document.getElementById("includeDismissed").checked;
+      if (q) params.set("q", q);
+      if (grade) params.set("grade", grade);
+      if (status) params.set("status", status);
+      if (wm) params.set("work_mode", wm);
+      if (minScore) params.set("min_score", minScore);
+      if (incDis) params.set("include_dismissed", "true");
+      params.set("limit", String(limit));
+      params.set("offset", String(offset));
+      return params;
     }
 
     async function loadStats() {
@@ -120,34 +154,64 @@
       ].map(([k, v]) => `<div class="stat"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div></div>`).join("");
     }
 
-    async function loadJobs() {
-      const params = new URLSearchParams();
-      const q = document.getElementById("q").value.trim();
-      const grade = document.getElementById("grade").value;
-      const status = document.getElementById("status").value;
-      const wm = document.getElementById("workMode").value;
-      const minScore = document.getElementById("minScore").value;
-      const incDis = document.getElementById("includeDismissed").checked;
-      if (q) params.set("q", q);
-      if (grade) params.set("grade", grade);
-      if (status) params.set("status", status);
-      if (wm) params.set("work_mode", wm);
-      if (minScore) params.set("min_score", minScore);
-      if (incDis) params.set("include_dismissed", "true");
-      params.set("limit", "100");
+    async function loadJobs({ append = false, preserveCount = false } = {}) {
+      const seq = ++requestSeq;
+      const loadMoreBtn = document.getElementById("loadMoreBtn");
+      const reqLimit = preserveCount ? Math.min(1000, Math.max(PAGE_SIZE, currentJobs.length)) : PAGE_SIZE;
+      const reqOffset = append ? currentOffset : 0;
 
-      const res = await fetch(`/api/jobs?${params.toString()}`);
-      const data = await res.json();
-      currentJobs = data.items || [];
-      renderList();
-      if (selectedId) {
-        const found = currentJobs.find((x) => x.job.id === selectedId);
-        if (found) renderDetail(found);
+      if (append && loadMoreBtn) {
+        loadMoreBtn.disabled = true;
+        loadMoreBtn.textContent = "Loading...";
+      }
+
+      try {
+        const params = buildFilterParams({ limit: reqLimit, offset: reqOffset });
+        const res = await fetch(`/api/jobs?${params.toString()}`);
+        const data = await res.json();
+        if (seq !== requestSeq) return;
+
+        const batch = data.items || [];
+        if (append) {
+          const seen = new Set(currentJobs.map((x) => x.job.id));
+          for (const item of batch) {
+            if (!seen.has(item.job.id)) {
+              currentJobs.push(item);
+              seen.add(item.job.id);
+            }
+          }
+        } else {
+          currentJobs = batch;
+        }
+        totalJobs = Number.isFinite(Number(data.total)) ? Number(data.total) : currentJobs.length;
+        currentOffset = reqOffset + batch.length;
+        renderList();
+        if (selectedId) {
+          const found = currentJobs.find((x) => x.job.id === selectedId);
+          if (found) renderDetail(found);
+        }
+      } finally {
+        if (loadMoreBtn) loadMoreBtn.disabled = false;
       }
     }
 
     function renderList() {
       const el = document.getElementById("jobList");
+      const meta = document.getElementById("listMeta");
+      const wrap = document.getElementById("loadMoreWrap");
+      const btn = document.getElementById("loadMoreBtn");
+
+      const shown = currentJobs.length;
+      meta.textContent = `Showing ${shown} of ${totalJobs} role${totalJobs === 1 ? "" : "s"}`;
+
+      const remaining = Math.max(0, totalJobs - shown);
+      if (remaining > 0) {
+        wrap.style.display = "block";
+        btn.textContent = `Load more (${remaining} remaining)`;
+      } else {
+        wrap.style.display = "none";
+      }
+
       if (!currentJobs.length) {
         el.innerHTML = `<div class="card"><div class="sub">No matching roles found.</div></div>`;
         return;
@@ -232,7 +296,7 @@
         if (res.ok) {
           const updated = await res.json();
           renderDetail(updated);
-          await Promise.all([loadStats(), loadJobs()]);
+          await Promise.all([loadStats(), loadJobs({ append: false, preserveCount: true })]);
         } else {
           let detail = `HTTP ${res.status}`;
           try {
@@ -254,11 +318,12 @@
 
     ["q", "grade", "status", "workMode", "minScore", "includeDismissed"].forEach((id) => {
       const el = document.getElementById(id);
-      el.addEventListener("change", loadJobs);
-      if (id === "q") el.addEventListener("input", loadJobs);
+      el.addEventListener("change", () => loadJobs({ append: false }));
+      if (id === "q") el.addEventListener("input", () => loadJobs({ append: false }));
     });
-    document.getElementById("refreshBtn").addEventListener("click", () => Promise.all([loadStats(), loadJobs()]));
-    Promise.all([loadStats(), loadJobs()]);
+    document.getElementById("loadMoreBtn").addEventListener("click", () => loadJobs({ append: true }));
+    document.getElementById("refreshBtn").addEventListener("click", () => Promise.all([loadStats(), loadJobs({ append: false })]));
+    Promise.all([loadStats(), loadJobs({ append: false })]);
   </script>
 </body>
 </html>
